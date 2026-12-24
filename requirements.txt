@@ -1,0 +1,2 @@
+# No external dependencies for MVP skeleton.
+# Real model support will require additional dependencies later.
