@@ -8,8 +8,11 @@ from typing import Iterator
 
 from .backend import CPUBackend
 from .cache import KVCache
+from .logging import get_logger
 from .model import MockModel, Model
 from .tokenizer import WhitespaceTokenizer, Tokenizer
+
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -50,8 +53,10 @@ class InferenceEngine:
 
     def load_model(self, path: str) -> None:
         """Load model weights."""
+        logger.info(f"Loading model from {path}")
         self.model.load(path)
         self._loaded = True
+        logger.info("Model loaded successfully")
 
     def generate(
         self,
@@ -60,6 +65,7 @@ class InferenceEngine:
     ) -> GenerationResult:
         """Generate text synchronously."""
         config = config or GenerationConfig()
+        logger.debug(f"Generating with prompt: {prompt[:50]}...")
         start_time = time.perf_counter()
 
         # Tokenize prompt
@@ -108,6 +114,8 @@ class InferenceEngine:
         text = self.tokenizer.decode(generated_ids)
         tokens_generated = len(generated_ids)
         tokens_per_second = tokens_generated / total_time if total_time > 0 else 0.0
+
+        logger.info(f"Generated {tokens_generated} tokens in {total_time:.3f}s ({tokens_per_second:.2f} tokens/s)")
 
         return GenerationResult(
             text=text,

@@ -8,6 +8,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
 from .engine import GenerationConfig, InferenceEngine
+from .logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class JastAPIHandler(BaseHTTPRequestHandler):
@@ -41,6 +44,7 @@ class JastAPIHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         """Handle GET requests."""
+        logger.debug(f"GET {self.path}")
         if self.path == "/health":
             self._send_json(200, {"status": "ok"})
         elif self.path == "/v1/models":
@@ -50,6 +54,7 @@ class JastAPIHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         """Handle POST requests."""
+        logger.debug(f"POST {self.path}")
         if self.path == "/v1/completions":
             self._handle_completions()
         else:

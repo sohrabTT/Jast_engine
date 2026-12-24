@@ -1,0 +1,19 @@
+# Dependencies for real model support (MVP and beyond)
+# Install with: pip install -r requirements-real.txt
+
+# Model loading (GGUF format)
+gguf>=0.1.0
+
+# Model loading (safetensors format)
+safetensors>=0.4.0
+
+# Tokenizers
+tokenizers>=0.15.0
+sentencepiece>=0.1.99
+
+# Numerical computing (CPU backend)
+numpy>=1.24.0
+
+# Optional: GPU support (not for MVP)
+# torch>=2.0.0
+# triton>=2.0.0

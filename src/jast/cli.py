@@ -7,6 +7,7 @@ import sys
 
 from .config import JastConfig
 from .engine import GenerationConfig, InferenceEngine
+from .logging import setup_logging
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -48,6 +49,9 @@ def main(argv: list[str] | None = None) -> int:
     config = JastConfig()
     if hasattr(args, "config") and args.config:
         config = JastConfig.from_file(args.config)
+
+    # Setup logging
+    setup_logging(config.log_level)
 
     # Override with CLI args
     if hasattr(args, "model") and args.model:
