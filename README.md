@@ -1,215 +1,147 @@
 # Jast Engine
 
-Private, CPU-first inference engine for text generation and future self-improving optimization workflows.
+**CPU-first inference engine for local LLM chat.**
 
-## Features
+Jast Engine runs quantized GGUF models directly on CPU without a GPU. This repository contains the direct-quantized LFM3 runtime, the JAST Engine inference optimizations, and **C299 Chat** — a private, local desktop chat interface powered by JAST Engine.
 
-- **CPU-first**: Optimized for running on laptops without discrete GPUs
-- **Small models**: Designed for 1B-3B quantized models that fit in 16 GB RAM
-- **Private**: Proprietary codebase for private deployments
-- **Independent**: No fork dependency on existing inference engines
-- **Simple API**: OpenAI-compatible HTTP API and CLI
+## Highlights
 
-## Installation
+- **Direct Q4_K / Q6_K inference** — unpacked quantized weights are consumed directly by decode kernels; no full weight dequantization per token.
+- **Fast CPU decode** — row-blocked Numba kernels, fused FFN `gate/up + SiLU`, grouped attention, and preallocated KV cache.
+- **Private by design** — prompts, responses, and model data never leave the machine.
+- **Local streaming chat UI** — minimal RTL interface with light/dark themes, markdown/code blocks, and server-side context reuse.
+- **No GPU required** — runs on modern laptops with 16 GB RAM.
 
-### From Source
+## Requirements
 
-```bash
-git clone https://github.com/sohrabTT/c299-engine.git
-cd c299-engine
-pip install -e .
-```
-
-### For Development
+- Python 3.11+ (tested on Python 3.14 on Windows)
+- 16 GB RAM recommended for LFM3-1.7B Q4_K_M
+- Windows, Linux, or macOS
 
 ```bash
-pip install -e .
-pip install -r requirements-dev.txt
+pip install -r requirements.txt
 ```
 
-### For Real Model Support
+Optional tools for model download and icon generation:
 
 ```bash
-pip install -r requirements-real.txt
+pip install huggingface_hub pillow
 ```
 
-## Quick Start
+## Model Setup
 
-### CLI
+Place the model and its tokenizer under `models/`:
+
+```text
+models/
+├── LFM3-1.7B-Q4_K_M.gguf
+└── ref/
+    └── tokenizer.json
+```
+
+Download with the helper script:
 
 ```bash
-# Generate text
-jast generate "Write a short story about a robot." --max-tokens 50
-
-# Start API server
-jast serve --host 127.0.0.1 --port 8080
-
-# Run benchmark
-jast benchmark --prompt "Hello world" --iterations 5
+python scripts/download_model.py
 ```
 
-### Python API
+Or download manually from Hugging Face:
 
-```python
-from jast.engine import InferenceEngine, GenerationConfig
+- `LiquidAI/LFM3-1.7B-GGUF` → `LFM3-1.7B-Q4_K_M.gguf`
+- `LiquidAI/LFM3-1.7B` → `tokenizer.json` (place in `models/ref/tokenizer.json`)
 
-engine = InferenceEngine()
-config = GenerationConfig(max_tokens=50, temperature=0.8)
-result = engine.generate("Write a short story about a robot.", config)
+Model weights are large and ignored by Git.
 
-print(result.text)
-print(f"Tokens/sec: {result.tokens_per_second:.2f}")
-```
+## Run C299 Chat (Desktop)
 
-### HTTP API
+Start the local server and desktop window:
 
 ```bash
-curl http://127.0.0.1:8080/health
-curl http://127.0.0.1:8080/v1/models
-curl -X POST http://127.0.0.1:8080/v1/completions \
-  -H "Content-Type: application/json" \
-  -d '{"prompt": "Hello world", "max_tokens": 50}'
+python launch_chat.pyw
 ```
 
-## Architecture
+Useful options:
 
-```
-Client (CLI / HTTP)
-    |
-    v
-API Layer (HTTP server, request parsing, streaming)
-    |
-    v
-Inference Engine (orchestrates tokenization, model execution, KV cache, decoding)
-    |
-    +--> Tokenizer (text <-> token ids)
-    |
-    +--> Model Runtime (loads weights, runs forward pass)
-    |
-    +--> KV Cache (stores past key/value tensors per request)
-    |
-    +--> Backend (CPU executor; future: CUDA, HIP)
+```bash
+python launch_chat.pyw --no-browser --port 8765
+python launch_chat.pyw --model models/LFM3-1.7B-Q4_K_M.gguf
 ```
 
-## Development Status
+On Windows, create a desktop shortcut automatically:
 
-### Implemented (MVP Skeleton)
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install_desktop_icon.ps1 -Pythonw "C:\Path\To\pythonw.exe"
+```
 
-- Python package structure
-- Inference engine with prefill and decode loop
-- Mock model for pipeline testing
-- Whitespace tokenizer placeholder
-- KV cache implementation
-- CPU backend placeholder
-- HTTP API with OpenAI-compatible endpoints
-- CLI with generate, serve, and benchmark commands
-- Benchmark harness
-- Configuration file support
-- Unit tests
+The app stores logs, browser profile, and cache under `data/` (ignored by Git). The default endpoint is `http://127.0.0.1:8765/`.
 
-### Not Yet Implemented
+### API
 
-- Real tokenizer (BPE/SentencePiece)
-- Real model loading (GGUF/safetensors)
-- C++/SIMD CPU backend
-- GPU backend
-- Continuous batching
-- Real model benchmarks
+| Endpoint | Method | Description |
+| --- | --- | --- |
+| `/api/status` | GET | Model load status and load time |
+| `/api/chat` | POST | SSE streaming chat completion |
+| `/api/stop` | POST | Stop current generation |
+| `/api/reset` | POST | Clear chat KV cache |
+| `/api/ping` | POST | Client heartbeat |
+| `/api/shutdown` | POST | Stop server and free model memory |
+
+## Engine Design
+
+The main runtime is in `src/jast/model_lfm3.py` and `src/jast/ops/quant_matvec.py`:
+
+- **Architecture**: LFM3 with gated short-conv layers, sliding-window attention, full-attention layers with partial RoPE, RM/Sandwich norms, and sigmoid attention gates.
+- **Quantization**: GGUF `Q4_K` and `Q6_K` tensors are unpacked once into compact 8-bit codes with block scales; kernels read codes and scales directly.
+- **Decode optimizations**:
+  - 4-row blocked Q4_K matvec kernels
+  - 8-row blocked Q6_K matvec kernels
+  - Fused FFN `silu(gate) * up` kernel
+  - Grouped attention without `repeat` copies and preallocated KV buffers
+  - Fast top-k/top-p sampling
+- **Prefill**: multi-token batches use parallel dequantization followed by BLAS GEMM.
+- **Fallback**: if Numba is unavailable, NumPy implementations are used.
+
+Benchmark on the development laptop (Intel i5-1035G7, 16 GB RAM): decode improved from ~0.69 s/token to ~0.30 s/token after the kernel and cache optimizations (results vary with CPU load and thermal state).
 
 ## Project Structure
 
-```
-src/jast/
-├── api.py          # HTTP API server
-├── engine.py       # Inference engine orchestrator
-├── model.py        # Model interface and mock
-├── tokenizer.py    # Tokenizer interface and placeholder
-├── backend.py      # Compute backend abstraction
-├── cache.py        # KV cache implementation
-├── benchmark.py    # Benchmark harness
-├── config.py       # Configuration management
-├── cli.py          # Command-line interface
-└── logging.py      # Logging configuration
-```
-
-## Configuration
-
-Create a JSON config file:
-
-```json
-{
-  "model_path": "models/qwen2.5-1b-q4.gguf",
-  "max_tokens": 128,
-  "temperature": 0.7,
-  "top_k": 40,
-  "host": "127.0.0.1",
-  "port": 8080,
-  "log_level": "INFO"
-}
+```text
+.
+├── assets/                  # App icons
+├── scripts/
+│   ├── download_model.py    # Download GGUF + tokenizer
+│   ├── install_desktop_icon.ps1
+│   ├── make_icon.py
+│   └── smoke_chat_api.py    # Server streaming smoke test
+├── src/jast/
+│   ├── chat_server.py       # Local streaming chat server
+│   ├── gguf_tokenizer.py    # LFM3 tokenizer + chat template handling
+│   ├── model_lfm3.py        # LFM3 direct-quantized model
+│   ├── ops/                 # Quantized kernels and optimized ops
+│   ├── api/                 # Prototype HTTP API
+│   ├── core/                # Prototype CLI engine
+│   └── ...                  # Base interfaces and utilities
+├── tests/                   # Unit tests
+├── web/index.html           # C299 Chat UI
+├── launch_chat.pyw          # Desktop launcher
+└── requirements.txt
 ```
 
-Use it with CLI:
+## Tests
 
 ```bash
-jast generate "Hello" --config config.json
+pytest -q
+python scripts/smoke_chat_api.py 8765
 ```
 
-## Development
+The API smoke test expects a running C299 Chat server on the given port (default `8790` when no port is passed).
 
-### Running Tests
+## Status
 
-```bash
-# Run all tests
-pytest
+Implemented: LFM3 GGUF loading, Q4_K/Q6_K direct kernel path, streaming local chat, C299 Chat UI, desktop launcher, and Numba acceleration.
 
-# Run with coverage
-pytest --cov=jast --cov-report=html
-
-# Run specific test
-pytest tests/test_engine.py
-```
-
-### Using Makefile
-
-```bash
-make install    # Install package
-make test       # Run tests
-make test-cov   # Run tests with coverage
-make lint       # Run linting
-make clean      # Clean build artifacts
-make serve      # Start API server
-make benchmark  # Run benchmark
-```
-
-### Docker
-
-```bash
-# Build image
-docker build -t jast-engine .
-
-# Run container
-docker run -p 8080:8080 jast-engine
-```
-
-## Future Roadmap
-
-1. Real tokenizer (BPE/SentencePiece)
-2. Real model loading (GGUF/safetensors)
-3. C++/SIMD CPU backend
-4. GPU backend
-5. Continuous batching
-6. Real model benchmarks
-7. Optimization lab with candidate evaluation
-8. Automatic promotion/rollback
+Planned: native C++/AVX2 kernels, speculative decoding, and broader GGUF architecture support.
 
 ## License
 
-Proprietary. See [LICENSE](LICENSE) for details.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-## Changelog
-
-See [CHANGELOG.md](CHANGELOG.md) for version history.
+See [LICENSE](LICENSE).
