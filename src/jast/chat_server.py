@@ -73,6 +73,17 @@ class ChatService:
             model = LFM3Model()
             model.load(str(self.model_path))
             tokenizer = GGUFTokenizer(self.model_path)
+            if tokenizer.vocab_size > model.config.vocab_size:
+                raise ValueError(
+                    f"Tokenizer vocab {tokenizer.vocab_size} exceeds model vocab "
+                    f"{model.config.vocab_size}"
+                )
+            if tokenizer.vocab_size < model.config.vocab_size:
+                logger.info(
+                    "Model vocab has %d padding entries beyond tokenizer vocab %d; "
+                    "sampling will be restricted to tokenizer ids",
+                    model.config.vocab_size, tokenizer.vocab_size,
+                )
             self.model = model
             self.tokenizer = tokenizer
             self.load_seconds = time.time() - self.load_started
@@ -192,6 +203,7 @@ class ChatService:
                             temperature=temperature,
                             top_k=top_k,
                             top_p=top_p,
+                            valid_vocab_size=tok.vocab_size,
                         )
                     )
                     if next_id in stop_ids:

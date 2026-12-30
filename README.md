@@ -91,6 +91,7 @@ The app stores logs, browser profile, and cache under `data/` (ignored by Git). 
 The main runtime is in `src/jast/model_lfm3.py` and `src/jast/ops/quant_matvec.py`:
 
 - **Architecture**: LFM3 with gated short-conv layers, sliding-window attention, full-attention layers with partial RoPE, RM/Sandwich norms, and sigmoid attention gates.
+- **Metadata compatibility**: model configuration is derived from GGUF metadata with validation of layer types, per-layer KV heads, key/value dimensions, partial-RoPE factors, tensor shapes, and tokenizer/model vocabulary alignment. Sampling is restricted to real tokenizer IDs when the embedding matrix is padded.
 - **Quantization**: GGUF `Q4_K` and `Q6_K` tensors are unpacked once into compact 8-bit codes with block scales; kernels read codes and scales directly.
 - **Decode optimizations**:
   - 4-row blocked Q4_K matvec kernels
@@ -98,10 +99,13 @@ The main runtime is in `src/jast/model_lfm3.py` and `src/jast/ops/quant_matvec.p
   - Fused FFN `silu(gate) * up` kernel
   - Grouped attention without `repeat` copies and preallocated KV buffers
   - Fast top-k/top-p sampling
-- **Prefill**: multi-token batches use parallel dequantization followed by BLAS GEMM.
+- **Prefill optimizations**:
+  - Contiguous-output 4-token Q4_K/Q6_K matmul kernels for small batches (`T < 80`), avoiding strided writes
+  - Parallel dequantization followed by BLAS GEMM for larger batches
+  - Full-prefix logits match incremental cached decoding to within ~7e-5 max absolute difference
 - **Fallback**: if Numba is unavailable, NumPy implementations are used.
 
-Benchmark on the development laptop (Intel i5-1035G7, 16 GB RAM): decode improved from ~0.69 s/token to ~0.30 s/token after the kernel and cache optimizations (results vary with CPU load and thermal state).
+Benchmark on the development laptop (Intel i5-1035G7, 16 GB RAM): decode improved from ~0.69 s/token to ~0.30 s/token, and short-prompt prefill improved from ~5.7–16 s to ~0.2–1.0 s for 4–21 tokens after the kernel and cache optimizations (results vary with CPU load and thermal state).
 
 ## Project Structure
 
@@ -134,7 +138,7 @@ pytest -q
 python scripts/smoke_chat_api.py 8765
 ```
 
-The API smoke test expects a running C299 Chat server on the given port (default `8790` when no port is passed).
+The API smoke test expects a running C299 Chat server on the given port (default `8790` when no port is passed). The test suite includes metadata/sampling compatibility tests and kernel parity checks for Q4_K/Q6_K across decode, prefill, tail-row, and dequantization-threshold cases.
 
 ## Status
 

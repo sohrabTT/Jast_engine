@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import gguf
+import numpy as np
 
 from .logging import get_logger
 
@@ -17,9 +18,9 @@ class GGUFTokenizer:
     """LFM3 BPE tokenizer.
 
     Vocabulary/merges come from the model's `tokenizer.json` (byte-level BPE
-    with the Llama-3 style split regex), while BOS/EOS IDs are taken from the
-    GGUF metadata. If no `tokenizer.json` is found next to the GGUF, the
-    project's `models/ref/tokenizer.json` is used.
+    with the Llama-3 style split regex), while BOS/EOS IDs and special token
+    conventions are taken from the GGUF metadata. If no `tokenizer.json` is
+    found next to the GGUF, the project's `models/ref/tokenizer.json` is used.
     """
 
     def __init__(self, gguf_path: str | Path) -> None:
@@ -27,7 +28,12 @@ class GGUFTokenizer:
 
         self.gguf_path = Path(gguf_path)
         self.reader = gguf.GGUFReader(str(self.gguf_path))
-        self._extract_tokenizer_info()
+        self.chat_template = self._meta_str("tokenizer.chat_template")
+        self.meta_add_bos = self._meta_bool("tokenizer.ggml.add_bos_token", False)
+        self.meta_add_eos = self._meta_bool("tokenizer.ggml.add_eos_token", False)
+        self.meta_bos_id = self._meta_int("tokenizer.ggml.bos_token_id")
+        self.meta_eos_id = self._meta_int("tokenizer.ggml.eos_token_id")
+        self.meta_pad_id = self._meta_int("tokenizer.ggml.padding_token_id")
 
         tokenizer_path = self._find_tokenizer_json()
         if tokenizer_path is None:
@@ -40,10 +46,32 @@ class GGUFTokenizer:
         self._id_to_token: Dict[int, str] = {
             i: tok for tok, i in self._tok.get_vocab(with_added_tokens=True).items()
         }
+        self.bos_id = self._resolve_special_id(self.meta_bos_id, ("<|startoftext|>", "<s>"), "bos")
+        self.eos_id = self._resolve_special_id(self.meta_eos_id, ("<|im_end|>", "<|endoftext|>", "</s>"), "eos")
+        self.pad_id = self._resolve_special_id(self.meta_pad_id, ("<|pad|>", "<pad>"), "pad", required=False)
+        if self.pad_id is None:
+            self.pad_id = self.eos_id
+        self.bos_token = self._token_text(self.bos_id, "<|startoftext|>")
+        self.eos_token = self._token_text(self.eos_id, "<|im_end|>")
+        self.im_start_token = self._token_text(
+            self._tok.token_to_id("<|im_start|>"), "<|im_start|>"
+        )
+        self.im_end_token = self._token_text(
+            self._tok.token_to_id("<|im_end|>"), "<|im_end|>"
+        )
+        self.think_open = self._token_text(
+            self._tok.token_to_id(" thinking"), " thinking"
+        )
+        self.think_close = self._token_text(
+            self._tok.token_to_id("</think>"), "</think>"
+        )
+        if self.chat_template and "<|im_start|>" not in self.chat_template:
+            logger.warning("GGUF chat_template does not contain the expected <|im_start|> marker")
         self.hidden_ids = self._collect_hidden_ids()
         logger.info(
-            f"GGUF Tokenizer initialized: vocab_size={self.vocab_size} "
-            f"bos={self.bos_id} eos={self.eos_id} ({tokenizer_path})"
+            "GGUF Tokenizer initialized: vocab_size=%d bos=%d eos=%d add_bos=%s add_eos=%s template=%s (%s)",
+            self.vocab_size, self.bos_id, self.eos_id,
+            self.meta_add_bos, self.meta_add_eos, bool(self.chat_template), tokenizer_path,
         )
 
     def _collect_hidden_ids(self) -> set:
@@ -54,24 +82,75 @@ class GGUFTokenizer:
                 if token.special or (content.startswith("<") and content.endswith(">")):
                     hidden.add(int(i))
         except Exception:
-            hidden.update({self.bos_id, self.eos_id, self.pad_id})
+            hidden.update(x for x in (self.bos_id, self.eos_id, self.pad_id) if x is not None)
         return hidden
 
-    def _extract_tokenizer_info(self) -> None:
-        self.bos_id = self._meta_int("tokenizer.ggml.bos_token_id", 124894)
-        self.eos_id = self._meta_int("tokenizer.ggml.eos_token_id", 124900)
-        self.pad_id = self._meta_int("tokenizer.ggml.padding_token_id", 124893)
+    def _token_text(self, token_id: Optional[int], fallback: str) -> str:
+        if token_id is None:
+            return fallback
+        try:
+            text = self._tok.decode([int(token_id)], skip_special_tokens=False)
+            return text if text else fallback
+        except Exception:
+            return fallback
 
-    def _meta_int(self, key: str, default: int) -> int:
+    def _resolve_special_id(
+        self,
+        id_value: Optional[int],
+        fallback_tokens: tuple,
+        name: str,
+        required: bool = True,
+    ) -> Optional[int]:
+        if id_value is not None:
+            if id_value < 0 or id_value >= self.vocab_size:
+                raise ValueError(f"GGUF {name} token id {id_value} outside vocabulary size {self.vocab_size}")
+            return int(id_value)
+        for token in fallback_tokens:
+            found = self._tok.token_to_id(token)
+            if found is not None:
+                return int(found)
+        if required:
+            raise ValueError(
+                f"Could not resolve {name} token id from GGUF metadata or tokenizer.json"
+            )
+        return None
+
+    def _meta_int(self, key: str) -> Optional[int]:
         field = self.reader.fields.get(key)
         if field is None:
-            return default
+            return None
         try:
             val = field.contents()
             return int(val)
         except Exception:
             try:
                 return int(field.parts[-1].item())
+            except Exception:
+                return None
+
+    def _meta_str(self, key: str) -> Optional[str]:
+        field = self.reader.fields.get(key)
+        if field is None:
+            return None
+        try:
+            val = field.contents()
+        except Exception:
+            return None
+        if val is None:
+            return None
+        return str(val)
+
+    def _meta_bool(self, key: str, default: bool) -> bool:
+        field = self.reader.fields.get(key)
+        if field is None:
+            return default
+        try:
+            val = field.contents()
+            arr = np.asarray(val).ravel()
+            return bool(arr[0]) if arr.size else default
+        except Exception:
+            try:
+                return bool(field.parts[-1].item())
             except Exception:
                 return default
 
@@ -94,7 +173,16 @@ class GGUFTokenizer:
                 return c
         return None
 
-    def encode(self, text: str, add_bos: bool = True, add_eos: bool = False) -> List[int]:
+    def encode(
+        self,
+        text: str,
+        add_bos: Optional[bool] = None,
+        add_eos: Optional[bool] = None,
+    ) -> List[int]:
+        if add_bos is None:
+            add_bos = self.meta_add_bos
+        if add_eos is None:
+            add_eos = self.meta_add_eos
         ids = self._tok.encode(text, add_special_tokens=False).ids
         if add_bos:
             ids = [self.bos_id] + ids
@@ -103,9 +191,11 @@ class GGUFTokenizer:
         return ids
 
     def decode(self, ids: List[int], skip_special_tokens: bool = False) -> str:
+        ids = [int(i) for i in ids]
+        if any(i < 0 or i >= self.vocab_size for i in ids):
+            raise ValueError(f"token id out of range [0, {self.vocab_size - 1}]")
         if skip_special_tokens:
             ids = [i for i in ids if i not in self.hidden_ids]
-            return self._tok.decode(list(ids), skip_special_tokens=False)
         return self._tok.decode(list(ids), skip_special_tokens=False)
 
     def apply_chat_template(
@@ -115,23 +205,23 @@ class GGUFTokenizer:
         enable_thinking: bool = False,
         system_prompt: Optional[str] = None,
     ) -> str:
-        parts: List[str] = ["<|startoftext|>"]
+        parts: List[str] = [self.bos_token]
         if system_prompt:
-            parts.append(f"<|im_start|>system\n{system_prompt}<|im_end|>\n")
+            parts.append(f"{self.im_start_token}system\n{system_prompt}{self.im_end_token}\n")
         for m in messages:
             role = m["role"]
             content = str(m.get("content", ""))
             if role == "assistant":
                 if not enable_thinking:
-                    if "</think>" in content:
-                        content = content.split("</think>")[-1].strip()
-                    content = "<think></think>" + content
-                elif "</think>" not in content:
-                    content = "<think></think>" + content
-            parts.append(f"<|im_start|>{role}\n{content}<|im_end|>\n")
+                    if self.think_close in content:
+                        content = content.split(self.think_close)[-1].strip()
+                    content = self.think_open + self.think_close + content
+                elif self.think_close not in content:
+                    content = self.think_open + self.think_close + content
+            parts.append(f"{self.im_start_token}{role}\n{content}{self.im_end_token}\n")
         if add_generation_prompt:
-            parts.append("<|im_start|>assistant\n")
-            parts.append("<think>" if enable_thinking else "<think></think>")
+            parts.append(f"{self.im_start_token}assistant\n")
+            parts.append(self.think_open if enable_thinking else self.think_open + self.think_close)
         return "".join(parts)
 
     def get_vocab_size(self) -> int:
