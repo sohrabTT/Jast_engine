@@ -41,7 +41,17 @@ class Action:
     tool: Optional[str] = None
     args: Dict[str, Any] = field(default_factory=dict)
     question: Optional[str] = None
+    text: Optional[str] = None
     raw: str = ""
+
+    def render(self, fmt: str = "json") -> str:
+        if fmt == "xml" and self.kind == "call" and self.tool:
+            lines = ["<tool_call>", f"<function={self.tool}>"]
+            for key, value in self.args.items():
+                lines.extend([f"<parameter={key}>", str(value), "</parameter>"])
+            lines.extend(["</function>", "</tool_call>"])
+            return "\n".join(lines)
+        return self.canonical()
 
     def canonical(self) -> str:
         import json
@@ -72,3 +82,4 @@ class AgentConfig:
     context_token_limit: int = 1536
     observation_limit: int = 600
     workspace_root: Optional[str] = None
+    tool_format: str = "xml"  # xml (native LFM3) | json

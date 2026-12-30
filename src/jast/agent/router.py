@@ -22,13 +22,15 @@ class RouteDecision:
 
 
 _FILE_PATTERNS = (
-    r"\b(?:file|files|folder|directory|workspace|read|open|list|search|find|grep)\b",
-    r"(فایل|فایل‌|پوشه|دایرکتوری|بخوان|باز\s*کن|لیست|جستجو|جست‌وجو|پیدا\s*کن|بگرد)",
+    r"\b(?:file|files|folder|directory|workspace|read|open|search|find|grep)\b",
+    r"\blist\s+(?:files|folder|directory)\b",
+    r"[A-Za-z0-9_./-]+\.(?:md|txt|json|csv|log|py)\b",
+    r"(فایل|فایل‌|پوشه|دایرکتوری|بخوان|باز\s*کن|جستجو|جست‌وجو|پیدا\s*کن|بگرد)",
 )
 _MATH_PATTERNS = (
     r"\b(?:calculate|compute|calculator|evaluate|how much is|what is)\b.*[\d+\-*/^().]",
     r"\d+\s*[\+\-\*/x×÷^]\s*\d+",
-    r"(محاسبه|حساب\s*کن|چند\s*(?:است|میشه|می‌شه)|ضربدر|تقسیم\s*بر)",
+    r"(محاسبه|حساب\s*کن|ضربدر|تقسیم\s*بر)",
 )
 _TIME_PATTERNS = (
     r"\b(?:what time|current time|time is it|today|date|what day)\b",

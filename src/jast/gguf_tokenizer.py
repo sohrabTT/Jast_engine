@@ -21,14 +21,23 @@ class IncrementalDecoder:
     stay pending until following tokens complete the character.
     """
 
-    def __init__(self, tokenizer: "GGUFTokenizer"):
+    def __init__(self, tokenizer: "GGUFTokenizer", preserve_tool_tokens: bool = False):
         self.tokenizer = tokenizer
+        self.preserve_tool_tokens = bool(preserve_tool_tokens)
         self._pending: List[int] = []
         self.text = ""
 
+    def _decode(self, ids: List[int]) -> str:
+        try:
+            return self.tokenizer.decode(
+                ids, skip_special_tokens=True, preserve_tool_tokens=self.preserve_tool_tokens
+            )
+        except TypeError:
+            return self.tokenizer.decode(ids, skip_special_tokens=True)
+
     def add(self, token_id: int) -> str:
         self._pending.append(int(token_id))
-        text = self.tokenizer.decode(self._pending, skip_special_tokens=True)
+        text = self._decode(self._pending)
         if text.endswith("\ufffd"):
             return ""
         self._pending.clear()
@@ -38,7 +47,7 @@ class IncrementalDecoder:
     def finish(self) -> str:
         if not self._pending:
             return ""
-        text = self.tokenizer.decode(self._pending, skip_special_tokens=True)
+        text = self._decode(self._pending)
         self._pending.clear()
         self.text += text
         return text
@@ -104,6 +113,7 @@ class GGUFTokenizer:
         if self.chat_template and "<|im_start|>" not in self.chat_template:
             logger.warning("GGUF chat_template does not contain the expected <|im_start|> marker")
         self.hidden_ids = self._collect_hidden_ids()
+        self.tool_token_ids = self._collect_tool_ids()
         logger.info(
             "GGUF Tokenizer initialized: vocab_size=%d bos=%d eos=%d add_bos=%s add_eos=%s template=%s (%s)",
             self.vocab_size, self.bos_id, self.eos_id,
@@ -216,12 +226,31 @@ class GGUFTokenizer:
             ids = ids + [self.eos_id]
         return ids
 
-    def decode(self, ids: List[int], skip_special_tokens: bool = False) -> str:
+    def _collect_tool_ids(self) -> set:
+        ids = set()
+        try:
+            for i, tok in self._id_to_token.items():
+                if not tok.startswith("<"):
+                    continue
+                lower = tok.lower()
+                if any(word in lower for word in ("tool_call", "tool_response", "function", "parameter", "tools")):
+                    ids.add(int(i))
+        except Exception:
+            pass
+        return ids
+
+    def decode(
+        self,
+        ids: List[int],
+        skip_special_tokens: bool = False,
+        preserve_tool_tokens: bool = False,
+    ) -> str:
         ids = [int(i) for i in ids]
         if any(i < 0 or i >= self.vocab_size for i in ids):
             raise ValueError(f"token id out of range [0, {self.vocab_size - 1}]")
         if skip_special_tokens:
-            ids = [i for i in ids if i not in self.hidden_ids]
+            keep_tool = self.tool_token_ids if preserve_tool_tokens else set()
+            ids = [i for i in ids if i not in self.hidden_ids or i in keep_tool]
         return self._tok.decode(list(ids), skip_special_tokens=False)
 
     def apply_chat_template(
@@ -253,5 +282,5 @@ class GGUFTokenizer:
     def get_vocab_size(self) -> int:
         return self.vocab_size
 
-    def new_incremental_decoder(self) -> IncrementalDecoder:
-        return IncrementalDecoder(self)
+    def new_incremental_decoder(self, preserve_tool_tokens: bool = False) -> IncrementalDecoder:
+        return IncrementalDecoder(self, preserve_tool_tokens=preserve_tool_tokens)

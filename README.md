@@ -84,13 +84,21 @@ The app stores logs, browser profile, and cache under `data/` (ignored by Git). 
 - Rule-based router keeps normal chat on the fast direct path and only enters the tool loop for file/math/time/note/agent intents.
 - Safe built-in tools: `calculator`, `get_time`, `read_file`, `search_files`, and opt-in `write_note` (requires `"allow_write": true`).
 - Files are restricted to the workspace directory (`data/workspace` or `C299_WORKSPACE`); path traversal is rejected.
-- The model emits one JSON action at a time (`call`, `final`, `ask`) with at most 4 steps, parser validation, one repair retry, and system-prefix KV-cache reuse.
-- SSE emits `route`, `tool_start`, `tool_result`, `text`, `error`, and final `done` events.
+- The model emits one action at a time; the default format is LFM3's native XML tool call (`<tool_call><function=...><parameter=...>`), while the JSON `call/final/ask` format remains available via `"tool_format":"json"`. The loop has at most 4 steps, parser validation, one repair retry, and system-prefix KV-cache reuse.
+- `calculator` and `get_time` use deterministic fixed answer templates after the tool result (no second model call).
+- SSE emits `route`, `tool_start`, `tool_result`, `text`, `error`, and final `done` events; `done.timings` breaks down prefix build, decision prefill/decode, final prefill/decode and tool time, alongside decision/final token counts.
 
 ```bash
 curl -N http://127.0.0.1:8765/api/agent/chat \
   -H "Content-Type: application/json" \
   -d '{"messages":[{"role":"user","content":"Calculate 17*23"}],"max_tokens":64}'
+```
+
+Evaluation harness (60 Persian/English cases; offline router run is instant, model run supports `--format xml|json` and `--limit`):
+
+```bash
+python scripts/eval_agent.py --offline
+python scripts/eval_agent.py --only-agent --limit 12 --format xml
 ```
 
 The router is intentionally deterministic first; an optional lightweight embedding/classifier router can be attached later without changing the orchestrator.

@@ -1,4 +1,4 @@
-"""JSON action parser and validator for weak local models."""
+"""Action parser and validator for weak local models (JSON + native XML)."""
 
 from __future__ import annotations
 
@@ -10,29 +10,15 @@ from .schema import Action, ActionError, ToolSpec
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
-
-
-def extract_json_object(text: str) -> Dict[str, Any]:
-    raw = str(text or "").strip()
-    if not raw:
-        raise ActionError("empty model output")
-    candidates = [raw]
-    for match in _FENCE_RE.finditer(raw):
-        candidates.append(match.group(1).strip())
-    for start_match in re.finditer(r"\{", raw):
-        candidates.append(raw[start_match.start():])
-    decoder = json.JSONDecoder()
-    for candidate in candidates:
-        for attempt in (candidate, _TRAILING_COMMA_RE.sub(r"\1", candidate)):
-            try:
-                obj, _end = decoder.raw_decode(attempt.lstrip())
-            except Exception:
-                continue
-            if isinstance(obj, dict):
-                return obj
-    raise ActionError("could not parse a JSON object")
-
-
+_XML_CALL_RE = re.compile(
+    r"<(?:tool_call|\|tool_call_start\|)>\s*(.*?)\s*</(?:tool_call|\|tool_call_end\|)>",
+    re.DOTALL,
+)
+_XML_FUNC_RE = re.compile(r"<function\s*=\s*([^>\n]+?)\s*>", re.DOTALL)
+_XML_PARAM_RE = re.compile(
+    r"<parameter\s*=\s*([^>\n]+?)\s*>\s*(.*?)\s*</parameter>",
+    re.DOTALL,
+)
 _TOOL_ALIASES = {
     "calculate": "calculator",
     "calc": "calculator",
@@ -67,16 +53,67 @@ def _normalize_tool_name(name: str) -> str:
     return _TOOL_ALIASES.get(key, key)
 
 
-def parse_action(
+def extract_json_object(text: str) -> Dict[str, Any]:
+    raw = str(text or "").strip()
+    if not raw:
+        raise ActionError("empty model output")
+    candidates = [raw]
+    for match in _FENCE_RE.finditer(raw):
+        candidates.append(match.group(1).strip())
+    for start_match in re.finditer(r"\{", raw):
+        candidates.append(raw[start_match.start():])
+    decoder = json.JSONDecoder()
+    for candidate in candidates:
+        for attempt in (candidate, _TRAILING_COMMA_RE.sub(r"\1", candidate)):
+            try:
+                obj, _end = decoder.raw_decode(attempt.lstrip())
+            except Exception:
+                continue
+            if isinstance(obj, dict):
+                return obj
+    raise ActionError("could not parse a JSON object")
+
+
+def _validate_call(
+    tool: str,
+    args: Dict[str, Any],
+    allowed_tools: Sequence[str],
+    specs: Optional[Dict[str, ToolSpec]],
+    text: str,
+) -> Action:
+    if not tool:
+        raise ActionError("missing tool name")
+    if tool not in allowed_tools:
+        raise ActionError(f"tool '{tool}' is not allowed here")
+    args = dict(args)
+    for alias, canonical in _ARG_ALIASES.get(tool, {}).items():
+        if alias in args and canonical not in args:
+            args[canonical] = args.pop(alias)
+    if specs is not None and tool in specs:
+        expected = specs[tool].parameters
+        required = [name for name, meta in expected.items() if meta.get("required", False)]
+        missing = [name for name in required if name not in args]
+        if missing and len(required) == 1 and len(args) == 1:
+            # Weak models often copy the placeholder "arg"; for single-argument
+            # tools the meaning is unambiguous, so accept and rename it.
+            only_key = next(iter(args))
+            if only_key not in expected:
+                args[required[0]] = args.pop(only_key)
+                missing = []
+        if missing:
+            raise ActionError(f"missing arguments for {tool}: {', '.join(missing)}")
+    return Action("call", tool=tool, args=args, raw=text)
+
+
+def _parse_json_action(
     text: str,
     allowed_tools: Sequence[str],
-    specs: Optional[Dict[str, ToolSpec]] = None,
+    specs: Optional[Dict[str, ToolSpec]],
 ) -> Action:
     obj = extract_json_object(text)
     raw_action = str(obj.get("action", "")).strip().lower()
     tool_hint = str(obj.get("tool") or obj.get("name") or obj.get("tool_name") or "").strip()
     normalized_tool = _normalize_tool_name(tool_hint) if tool_hint else _normalize_tool_name(raw_action)
-
     if raw_action in ("", "call", "tool", "use_tool") or tool_hint:
         kind = "call"
     elif raw_action in ("ask", "clarify", "question"):
@@ -89,32 +126,50 @@ def parse_action(
         raise ActionError(f"unknown action '{raw_action}'")
 
     if kind == "call":
-        tool = normalized_tool
-        if not tool:
-            raise ActionError("missing tool name")
-        if tool not in allowed_tools:
-            raise ActionError(f"tool '{tool}' is not allowed here")
         args = obj.get("args", obj.get("arguments", None))
         if args is None:
             reserved = {"action", "tool", "name", "tool_name", "arguments", "args"}
             args = {k: v for k, v in obj.items() if k not in reserved}
         if not isinstance(args, dict):
             raise ActionError("args must be a JSON object")
-        args = dict(args)
-        for alias, canonical in _ARG_ALIASES.get(tool, {}).items():
-            if alias in args and canonical not in args:
-                args[canonical] = args.pop(alias)
-        if specs is not None and tool in specs:
-            expected = specs[tool].parameters
-            missing = [name for name in expected if name not in args and expected[name].get("required", False)]
-            if missing:
-                raise ActionError(f"missing arguments for {tool}: {', '.join(missing)}")
-        return Action("call", tool=tool, args=args, raw=text)
+        return _validate_call(normalized_tool, args, allowed_tools, specs, text)
     if kind == "ask":
         question = str(obj.get("question") or obj.get("text") or "").strip()
         if not question:
             raise ActionError("empty ask question")
         return Action("ask", question=question, raw=text)
-    if kind == "final":
-        return Action("final", raw=text)
-    raise ActionError(f"unknown action '{raw_action}'")
+    text_value = obj.get("text")
+    return Action("final", text=str(text_value).strip() if text_value else None, raw=text)
+
+
+def _parse_xml_action(
+    text: str,
+    allowed_tools: Sequence[str],
+    specs: Optional[Dict[str, ToolSpec]],
+) -> Action:
+    match = _XML_CALL_RE.search(text)
+    if match is None:
+        raise ActionError("no <tool_call> block found")
+    body = match.group(1)
+    func_match = _XML_FUNC_RE.search(body)
+    if func_match is None:
+        raise ActionError("missing <function=...> block")
+    tool = _normalize_tool_name(func_match.group(1))
+    args: Dict[str, Any] = {}
+    after_func = body[func_match.end():]
+    for param in _XML_PARAM_RE.finditer(after_func):
+        name = param.group(1).strip()
+        value = param.group(2).strip()
+        args[name] = value
+    return _validate_call(tool, args, allowed_tools, specs, text)
+
+
+def parse_action(
+    text: str,
+    allowed_tools: Sequence[str],
+    specs: Optional[Dict[str, ToolSpec]] = None,
+    fmt: str = "json",
+) -> Action:
+    if str(fmt).lower() == "xml":
+        return _parse_xml_action(text, allowed_tools, specs)
+    return _parse_json_action(text, allowed_tools, specs)

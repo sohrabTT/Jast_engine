@@ -7,6 +7,7 @@ import json
 import numpy as np
 import pytest
 
+from jast.agent.eval import load_cases, run_offline
 from jast.agent.orchestrator import AgentConfig, AgentOrchestrator
 from jast.agent.parser import parse_action
 from jast.agent.router import RouteDecision, Router
@@ -60,6 +61,32 @@ def test_parser_extracts_fenced_and_noisy_json():
         parse_action("not json at all", ["calculator"], specs)
 
 
+def test_xml_action_parser_and_prompt_format(tmp_path):
+    specs = {
+        "calculator": ToolSpec("calculator", "math", {"expression": {"required": True}}),
+    }
+    xml = (
+        "<tool_call>\n<function=calculator>\n"
+        "<parameter=expression>\n17*23\n</parameter>\n"
+        "</function>\n</tool_call>"
+    )
+    action = parse_action(xml, ["calculator"], specs, fmt="xml")
+    assert action.kind == "call" and action.tool == "calculator"
+    assert action.args == {"expression": "17*23"}
+    rendered = action.render("xml")
+    assert "<tool_call>" in rendered and "<function=calculator>" in rendered
+    with pytest.raises(ActionError):
+        parse_action("plain answer", ["calculator"], specs, fmt="xml")
+
+
+def test_eval_fixture_offline_metrics():
+    cases = load_cases()
+    assert 50 <= len(cases) <= 100
+    report = run_offline(cases)
+    assert report["route_accuracy"] >= 0.95
+    assert report["tool_selection_accuracy"] >= 0.95
+
+
 def test_builtin_tools_safety_and_workspace(tmp_path):
     root = tmp_path / "workspace"
     ctx = ToolContext(root)
@@ -71,6 +98,8 @@ def test_builtin_tools_safety_and_workspace(tmp_path):
     assert res.ok and "391" in res.content
     res = run_tool("calculator", {"expression": "sqrt(81)+2^3"}, ctx)
     assert res.ok and "17" in res.content
+    res = run_tool("calculator", {"expression": "۱۲۵ * ۸"}, ctx)
+    assert res.ok and "1000" in res.content
     res = run_tool("calculator", {"expression": "__import__('os').system('echo bad')"}, ctx)
     assert not res.ok
 
@@ -178,11 +207,13 @@ def test_orchestrator_tool_loop_with_fake_model(tmp_path):
     )
     events = []
     decision = RouteDecision("agent", "math", ("calculator",), 0.9)
-    agent.run(_user("6*7 چند است؟"), decision, {}, lambda e: events.append(e) or True)
+    agent.run(_user("6*7 چند است؟"), decision, {"tool_format": "json"}, lambda e: events.append(e) or True)
     assert any(e.get("tool_start") == "calculator" for e in events)
     assert any(e.get("tool_result") == "calculator" and e.get("ok") for e in events)
     text = "".join(e.get("text", "") for e in events)
     assert "42" in text
     done = [e for e in events if e.get("done")][-1]
     assert done["mode"] == "agent" and done["tools"] == ["calculator"]
-    assert len(model.prompts) >= 3  # prefix, decision(s), final
+    assert done.get("fixed_answer") is True
+    assert len(model.prompts) >= 2  # system prefix + decision
+    assert "timings" in done

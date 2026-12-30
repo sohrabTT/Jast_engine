@@ -214,11 +214,14 @@ def _eval_node(node: ast.AST) -> Any:
     raise ValueError("unsupported expression")
 
 
+_DIGIT_TRANS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
 def _calculator(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
     expr = str(args.get("expression", "")).strip()
     if not expr or len(expr) > 240:
         return ToolResult(False, error="expression is empty or too long")
-    cleaned = expr.replace("×", "*").replace("÷", "/").replace("^", "**")
+    cleaned = expr.translate(_DIGIT_TRANS).replace("×", "*").replace("÷", "/").replace("^", "**")
     try:
         tree = ast.parse(cleaned, mode="eval")
         for node in ast.walk(tree):

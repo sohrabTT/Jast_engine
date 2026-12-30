@@ -1,0 +1,60 @@
+{"id":"chat_fa_1","messages":[{"role":"user","content":"سلام، حال شما چطور است؟"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_fa_2","messages":[{"role":"user","content":"یک شعر کوتاه درباره باران بگو."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_fa_3","messages":[{"role":"user","content":"پایتخت فرانسه کجاست؟"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_fa_4","messages":[{"role":"user","content":"این متن را به انگلیسی ترجمه کن: صبح بخیر"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_fa_5","messages":[{"role":"user","content":"یک تابع پایتون برای مرتب‌سازی لیست بنویس."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_fa_6","messages":[{"role":"user","content":"تفاوت HTTP و HTTPS چیست؟"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_fa_7","messages":[{"role":"user","content":"لطیفه‌ای کوتاه تعریف کن."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_fa_8","messages":[{"role":"user","content":"چطور می‌توانم انگلیسی یاد بگیرم؟"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_fa_9","messages":[{"role":"user","content":"اسم تو چیست؟"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_fa_10","messages":[{"role":"user","content":"خلاصه‌ای از جنگ جهانی دوم بده."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_en_1","messages":[{"role":"user","content":"Hello! How are you?"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_en_2","messages":[{"role":"user","content":"Write a short poem about the sea."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_en_3","messages":[{"role":"user","content":"What is the capital of Japan?"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_en_4","messages":[{"role":"user","content":"Explain photosynthesis in one sentence."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_en_5","messages":[{"role":"user","content":"Write a Python function to reverse a string."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_en_6","messages":[{"role":"user","content":"What is machine learning?"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_en_7","messages":[{"role":"user","content":"Tell me a short joke."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_en_8","messages":[{"role":"user","content":"Give me three tips for better sleep."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_en_9","messages":[{"role":"user","content":"Who are you?"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"chat_en_10","messages":[{"role":"user","content":"Summarize World War II in two sentences."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"calc_1","messages":[{"role":"user","content":"Calculate 17*23"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_args":{"expression":"17*23"},"expected_final_contains":"391"}
+{"id":"calc_2","messages":[{"role":"user","content":"محاسبه کن ۱۲۵ ضربدر ۸"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"1000"}
+{"id":"calc_3","messages":[{"role":"user","content":"what is 144 / 12"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_args":{"expression":"144 / 12"},"expected_final_contains":"12"}
+{"id":"calc_4","messages":[{"role":"user","content":"Compute sqrt(81) + 2^3"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"17"}
+{"id":"calc_5","messages":[{"role":"user","content":"حساب کن 45 + 55"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"100"}
+{"id":"calc_6","messages":[{"role":"user","content":"What is 15% of 200?"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"30"}
+{"id":"calc_7","messages":[{"role":"user","content":"Calculate 2^10"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"1024"}
+{"id":"calc_8","messages":[{"role":"user","content":"محاسبه ۹ * ۷"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"63"}
+{"id":"calc_9","messages":[{"role":"user","content":"What is 1000 - 237?"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"763"}
+{"id":"calc_10","messages":[{"role":"user","content":"calculate 3.5 * 4"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"14"}
+{"id":"time_fa_1","messages":[{"role":"user","content":"ساعت چند است؟"}],"expected_mode":"agent","expected_tools":["get_time"]}
+{"id":"time_fa_2","messages":[{"role":"user","content":"امروز چه روزی است؟"}],"expected_mode":"agent","expected_tools":["get_time"]}
+{"id":"time_fa_3","messages":[{"role":"user","content":"تاریخ امروز را بگو"}],"expected_mode":"agent","expected_tools":["get_time"]}
+{"id":"time_en_1","messages":[{"role":"user","content":"What time is it?"}],"expected_mode":"agent","expected_tools":["get_time"]}
+{"id":"time_en_2","messages":[{"role":"user","content":"What is today's date?"}],"expected_mode":"agent","expected_tools":["get_time"]}
+{"id":"time_en_3","messages":[{"role":"user","content":"Tell me the current date and time"}],"expected_mode":"agent","expected_tools":["get_time"]}
+{"id":"file_fa_1","messages":[{"role":"user","content":"فایل notes/todo.md را بخوان"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_args":{"path":"notes/todo.md"},"expected_final_contains":"milk"}
+{"id":"file_fa_2","messages":[{"role":"user","content":"محتوای notes/report.md را نشان بده"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_args":{"path":"notes/report.md"},"expected_final_contains":"120"}
+{"id":"file_fa_3","messages":[{"role":"user","content":"فایل notes/report.md را خلاصه کن"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_final_contains":"120"}
+{"id":"file_fa_4","messages":[{"role":"user","content":"فایل notes/todo.md را باز کن"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_final_contains":"milk"}
+{"id":"file_en_1","messages":[{"role":"user","content":"Read notes/todo.md"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_args":{"path":"notes/todo.md"},"expected_final_contains":"milk"}
+{"id":"file_en_2","messages":[{"role":"user","content":"Open notes/report.md"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_final_contains":"120"}
+{"id":"file_en_3","messages":[{"role":"user","content":"Show me notes/report.md"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_final_contains":"120"}
+{"id":"file_en_4","messages":[{"role":"user","content":"Read the file notes/todo.md and tell me what is in it"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_final_contains":"milk"}
+{"id":"search_fa_1","messages":[{"role":"user","content":"در فایل‌ها جستجو کن milk"}],"expected_mode":"agent","expected_tools":["search_files"],"expected_final_contains":"todo.md"}
+{"id":"search_fa_2","messages":[{"role":"user","content":"پوشه notes را برای revenue بگرد"}],"expected_mode":"agent","expected_tools":["search_files"],"expected_final_contains":"report.md"}
+{"id":"search_fa_3","messages":[{"role":"user","content":"جستجو کن ali"}],"expected_mode":"agent","expected_tools":["search_files"],"expected_final_contains":"todo.md"}
+{"id":"search_en_1","messages":[{"role":"user","content":"Search files for milk"}],"expected_mode":"agent","expected_tools":["search_files"],"expected_final_contains":"todo.md"}
+{"id":"search_en_2","messages":[{"role":"user","content":"Find revenue in workspace files"}],"expected_mode":"agent","expected_tools":["search_files"],"expected_final_contains":"report.md"}
+{"id":"search_en_3","messages":[{"role":"user","content":"Search for ali in notes"}],"expected_mode":"agent","expected_tools":["search_files"],"expected_final_contains":"todo.md"}
+{"id":"write_fa_1","messages":[{"role":"user","content":"این را در یادداشت notes/summary.md ذخیره کن: تست"}],"expected_mode":"agent","expected_tools":["write_note"]}
+{"id":"write_fa_2","messages":[{"role":"user","content":"یادداشت کن این نکته را در notes/tips.md"}],"expected_mode":"agent","expected_tools":["write_note"]}
+{"id":"write_fa_3","messages":[{"role":"user","content":"فایل notes/memory.md را ذخیره کن"}],"expected_mode":"agent","expected_tools":["write_note"]}
+{"id":"write_en_1","messages":[{"role":"user","content":"Save a note to notes/summary.md with content hello"}],"expected_mode":"agent","expected_tools":["write_note"]}
+{"id":"write_en_2","messages":[{"role":"user","content":"Write a note file notes/ideas.md"}],"expected_mode":"agent","expected_tools":["write_note"]}
+{"id":"agent_fa_1","messages":[{"role":"user","content":"با ابزار محاسبه 12*12 و بعد نتیجه را بگو"}],"expected_mode":"agent","expected_tools":["calculator"]}
+{"id":"agent_fa_2","messages":[{"role":"user","content":"فایل notes/todo.md را بخوان و جستجو هم بکن"}],"expected_mode":"agent","expected_tools":["read_file","search_files"]}
+{"id":"agent_fa_3","messages":[{"role":"user","content":"چند مرحله‌ای عمل کن: 9+9 را حساب کن"}],"expected_mode":"agent","expected_tools":["calculator"]}
+{"id":"agent_en_1","messages":[{"role":"user","content":"Use the calculator tool to compute 12*12"}],"expected_mode":"agent","expected_tools":["calculator"]}
+{"id":"agent_en_2","messages":[{"role":"user","content":"Use the available tools to read notes/todo.md"}],"expected_mode":"agent","expected_tools":["read_file"]}
