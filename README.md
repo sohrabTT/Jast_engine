@@ -7,9 +7,10 @@ Jast Engine runs quantized GGUF models directly on CPU without a GPU. This repos
 ## Highlights
 
 - **Direct Q4_K / Q6_K inference** — unpacked quantized weights are consumed directly by decode kernels; no full weight dequantization per token.
-- **Fast CPU decode** — row-blocked Numba kernels, fused FFN `gate/up + SiLU`, grouped attention, and preallocated KV cache.
+- **Fast startup and loading** — a lightweight GGUF reader skips huge tokenizer arrays, parallel Numba kernels unpack weights in under a second (cached), and raw mappings are released after loading.
+- **Fast CPU decode & prefill** — 8-row blocked Q4_K/Q6_K decode kernels, 4-row fused FFN `gate/up + SiLU`, contiguous 4-token prefill kernels, grouped attention, and preallocated KV cache.
 - **Private by design** — prompts, responses, and model data never leave the machine.
-- **Local streaming chat UI** — minimal RTL interface with light/dark themes, markdown/code blocks, and server-side context reuse.
+- **Local streaming chat UI** — minimal RTL interface with incremental UTF-8-safe streaming, light/dark themes, markdown/code blocks, server-side context reuse, and installable PWA support for mobile/desktop.
 - **No GPU required** — runs on modern laptops with 16 GB RAM.
 
 ## Requirements
@@ -65,6 +66,7 @@ Useful options:
 ```bash
 python launch_chat.pyw --no-browser --port 8765
 python launch_chat.pyw --model models/LFM3-1.7B-Q4_K_M.gguf
+python launch_chat.pyw --host 0.0.0.0 --port 8765   # trusted LAN / mobile access
 ```
 
 On Windows, create a desktop shortcut automatically:
@@ -74,6 +76,12 @@ powershell -ExecutionPolicy Bypass -File scripts\install_desktop_icon.ps1 -Pytho
 ```
 
 The app stores logs, browser profile, and cache under `data/` (ignored by Git). The default endpoint is `http://127.0.0.1:8765/`.
+
+### Mobile / PWA
+
+The web UI is responsive and ships a web app manifest and service worker, so it can be installed as a standalone PWA on Android/iOS/desktop from a supported browser. To open the chat from a phone on the same trusted network, start the server with `--host 0.0.0.0` (or set `C299_HOST=0.0.0.0`) and browse to `http://<computer-ip>:8765/`. The server has no authentication, so only expose it on a network you trust; the default remains loopback-only.
+
+The engine/API layer is kept independent from the desktop launcher so a native Android WebView/JNI shell can reuse the same endpoints later.
 
 ### API
 
@@ -92,20 +100,28 @@ The main runtime is in `src/jast/model_lfm3.py` and `src/jast/ops/quant_matvec.p
 
 - **Architecture**: LFM3 with gated short-conv layers, sliding-window attention, full-attention layers with partial RoPE, RM/Sandwich norms, and sigmoid attention gates.
 - **Metadata compatibility**: model configuration is derived from GGUF metadata with validation of layer types, per-layer KV heads, key/value dimensions, partial-RoPE factors, tensor shapes, and tokenizer/model vocabulary alignment. Sampling is restricted to real tokenizer IDs when the embedding matrix is padded.
+- **Fast loading & memory**:
+  - `gguf_fast.py` parses GGUF header/metadata/tensor headers without eagerly materialising tokenizer token/merge string arrays (~9 s → ~0.1 s per scan)
+  - The model and tokenizer share one metadata scan; tokenizer loading no longer re-reads the GGUF
+  - Numba parallel Q4_K/Q6_K unpack kernels replace per-tensor NumPy bit-unpacking
+  - Raw memmap tensor views are released after unpacking (RSS ~3.7 GB → ~2.3 GB in the development run)
 - **Quantization**: GGUF `Q4_K` and `Q6_K` tensors are unpacked once into compact 8-bit codes with block scales; kernels read codes and scales directly.
 - **Decode optimizations**:
-  - 4-row blocked Q4_K matvec kernels
-  - 8-row blocked Q6_K matvec kernels
-  - Fused FFN `silu(gate) * up` kernel
+  - 8-row blocked Q4_K matvec kernel and 8-row blocked Q6_K matvec kernel
+  - 4-row fused FFN `silu(gate) * up` kernel
   - Grouped attention without `repeat` copies and preallocated KV buffers
   - Fast top-k/top-p sampling
+  - JIT kernel warmup during model load so first response avoids compile delay (compiled kernels are cached)
 - **Prefill optimizations**:
   - Contiguous-output 4-token Q4_K/Q6_K matmul kernels for small batches (`T < 80`), avoiding strided writes
   - Parallel dequantization followed by BLAS GEMM for larger batches
   - Full-prefix logits match incremental cached decoding to within ~7e-5 max absolute difference
+- **Streaming optimizations**:
+  - Incremental UTF-8-safe token decoding (no O(n²) full-response decode per token)
+  - `TCP_NODELAY` on the local HTTP stream and animation-frame-throttled markdown rendering in the UI
 - **Fallback**: if Numba is unavailable, NumPy implementations are used.
 
-Benchmark on the development laptop (Intel i5-1035G7, 16 GB RAM): decode improved from ~0.69 s/token to ~0.30 s/token, and short-prompt prefill improved from ~5.7–16 s to ~0.2–1.0 s for 4–21 tokens after the kernel and cache optimizations (results vary with CPU load and thermal state).
+Benchmark on the development laptop (Intel i5-1035G7, 16 GB RAM, cached JIT): model ready in ~2.5 s (was ~27 s), short-prompt prefill ~0.8–1.0 s for 25 tokens, and decode ~0.095 s/token (~10 tok/s); T=21 prefill ~0.8 s and T=32 ~1.2 s. Results vary with CPU load and thermal state. Native compiled AVX2 kernels remain future work; the current optimized path uses Numba's LLVM JIT plus contiguous blocked loops.
 
 ## Project Structure
 
@@ -119,6 +135,7 @@ Benchmark on the development laptop (Intel i5-1035G7, 16 GB RAM): decode improve
 │   └── smoke_chat_api.py    # Server streaming smoke test
 ├── src/jast/
 │   ├── chat_server.py       # Local streaming chat server
+│   ├── gguf_fast.py         # Low-allocation GGUF metadata/tensor reader
 │   ├── gguf_tokenizer.py    # LFM3 tokenizer + chat template handling
 │   ├── model_lfm3.py        # LFM3 direct-quantized model
 │   ├── ops/                 # Quantized kernels and optimized ops
@@ -126,7 +143,7 @@ Benchmark on the development laptop (Intel i5-1035G7, 16 GB RAM): decode improve
 │   ├── core/                # Prototype CLI engine
 │   └── ...                  # Base interfaces and utilities
 ├── tests/                   # Unit tests
-├── web/index.html           # C299 Chat UI
+├── web/                     # C299 Chat UI, PWA manifest and service worker
 ├── launch_chat.pyw          # Desktop launcher
 └── requirements.txt
 ```
@@ -138,13 +155,13 @@ pytest -q
 python scripts/smoke_chat_api.py 8765
 ```
 
-The API smoke test expects a running C299 Chat server on the given port (default `8790` when no port is passed). The test suite includes metadata/sampling compatibility tests and kernel parity checks for Q4_K/Q6_K across decode, prefill, tail-row, and dequantization-threshold cases.
+The API smoke test expects a running C299 Chat server on the given port (default `8790` when no port is passed). The test suite includes metadata/sampling compatibility tests, fast GGUF reader tests, Numba unpack parity tests, incremental decoder tests, and kernel parity checks for Q4_K/Q6_K across decode, prefill, tail-row, and dequantization-threshold cases.
 
 ## Status
 
-Implemented: LFM3 GGUF loading, Q4_K/Q6_K direct kernel path, streaming local chat, C299 Chat UI, desktop launcher, and Numba acceleration.
+Implemented: LFM3 GGUF loading via fast reader, Q4_K/Q6_K direct kernel path with parallel unpack, optimized decode/prefill kernels, incremental streaming local chat, C299 Chat UI with PWA/mobile support, desktop launcher, and Numba acceleration.
 
-Planned: native C++/AVX2 kernels, speculative decoding, and broader GGUF architecture support.
+Planned: native C++/AVX2/NEON kernels, speculative decoding, and broader GGUF architecture support.
 
 ## License
 

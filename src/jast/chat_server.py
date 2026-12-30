@@ -56,6 +56,8 @@ class ChatService:
         self.cache_ids: List[int] = []
         self.last_seen = time.monotonic()
         self._loader: Optional[threading.Thread] = None
+        self.stage = "starting"
+        self.load_timings: Dict[str, float] = {}
 
     def touch(self) -> None:
         self.last_seen = time.monotonic()
@@ -70,9 +72,13 @@ class ChatService:
             from .model_lfm3 import LFM3Model
 
             logger.info("Loading LFM3 model from %s", self.model_path)
+            self.stage = "loading weights"
             model = LFM3Model()
             model.load(str(self.model_path))
-            tokenizer = GGUFTokenizer(self.model_path)
+            self.stage = "preparing tokenizer"
+            t_tok = time.perf_counter()
+            tokenizer = GGUFTokenizer(self.model_path, metadata=model.metadata)
+            tokenizer_seconds = time.perf_counter() - t_tok
             if tokenizer.vocab_size > model.config.vocab_size:
                 raise ValueError(
                     f"Tokenizer vocab {tokenizer.vocab_size} exceeds model vocab "
@@ -84,13 +90,28 @@ class ChatService:
                     "sampling will be restricted to tokenizer ids",
                     model.config.vocab_size, tokenizer.vocab_size,
                 )
+            self.stage = "warming up kernels"
+            t_warm = time.perf_counter()
+            model.warmup()
+            warmup_seconds = time.perf_counter() - t_warm
+            self.load_timings = dict(getattr(model, "load_timings", {}))
+            self.load_timings["tokenizer"] = tokenizer_seconds
+            self.load_timings["warmup"] = warmup_seconds
             self.model = model
             self.tokenizer = tokenizer
             self.load_seconds = time.time() - self.load_started
             self.ready = True
             self._load_done_at = time.time()
-            logger.info("LFM3 chat model ready in %.1fs (vocab=%d)", self.load_seconds, tokenizer.vocab_size)
+            self.stage = "ready"
+            logger.info(
+                "LFM3 chat model ready in %.1fs (vocab=%d, reader=%.2fs weights=%.2fs warmup=%.2fs)",
+                self.load_seconds, tokenizer.vocab_size,
+                self.load_timings.get("reader", 0.0),
+                self.load_timings.get("weights", 0.0),
+                self.load_timings.get("warmup", 0.0),
+            )
         except Exception as exc:
+            self.stage = "error"
             self.error = f"{type(exc).__name__}: {exc}"
             logger.error("Model load failed: %s\n%s", self.error, traceback.format_exc())
 
@@ -103,8 +124,10 @@ class ChatService:
             "ready": self.ready,
             "error": self.error,
             "elapsed": round(elapsed, 1),
+            "stage": self.stage,
             "model": self.model_path.name,
-            "load_seconds": round(self.load_seconds, 1) if self.load_seconds else None,
+            "load_seconds": round(self.load_seconds, 2) if self.load_seconds else None,
+            "load_timings": {k: round(v, 3) for k, v in self.load_timings.items()} if self.ready else None,
         }
 
     def reset(self) -> None:
@@ -190,6 +213,7 @@ class ChatService:
             gen_ids: List[int] = []
             stopped = False
             full_text = ""
+            decoder = tok.new_incremental_decoder()
             stop_ids = set(tok.hidden_ids)
             stop_ids.add(tok.eos_id)
             try:
@@ -209,14 +233,20 @@ class ChatService:
                     if next_id in stop_ids:
                         break
                     gen_ids.append(next_id)
-                    full_text = tok.decode(gen_ids, skip_special_tokens=True)
-                    if not emit({"text": full_text}):
-                        stopped = True
-                        break
+                    delta = decoder.add(next_id)
+                    if delta:
+                        full_text = decoder.text
+                        if not emit({"text": full_text}):
+                            stopped = True
+                            break
                     if step + 1 >= max_tokens:
                         break
                     logits = model.forward([next_id], cache=cache, last_token_only=True)
                     cache_ids.append(next_id)
+                tail = decoder.finish()
+                if tail and not stopped:
+                    full_text = decoder.text
+                    emit({"text": full_text})
             except Exception as exc:
                 logger.error("generation failed: %s\n%s", exc, traceback.format_exc())
                 self.cache = None
@@ -249,6 +279,7 @@ class ChatService:
 class ChatHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "C299Chat/1.0"
+    disable_nagle_algorithm = True
     service: ChatService
 
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -290,7 +321,7 @@ class ChatHandler(BaseHTTPRequestHandler):
                 return
             self._send_bytes(200, body, "text/html; charset=utf-8")
             return
-        if path in ("/icon.png", "/favicon.ico", "/icon.ico"):
+        if path in ("/icon.png", "/favicon.ico", "/icon.ico", "/apple-touch-icon.png"):
             icon = ASSETS_DIR / "icon.png"
             try:
                 body = icon.read_bytes()
@@ -298,6 +329,31 @@ class ChatHandler(BaseHTTPRequestHandler):
                 self._send_json(404, {"error": "icon not found"})
                 return
             self._send_bytes(200, body, "image/png", cache=True)
+            return
+        if path == "/icon-192.png":
+            icon = ASSETS_DIR / "icon-192.png"
+            try:
+                body = icon.read_bytes()
+            except OSError:
+                self._send_json(404, {"error": "icon not found"})
+                return
+            self._send_bytes(200, body, "image/png", cache=True)
+            return
+        if path == "/manifest.webmanifest":
+            try:
+                body = (WEB_DIR / "manifest.webmanifest").read_bytes()
+            except OSError:
+                self._send_json(404, {"error": "manifest not found"})
+                return
+            self._send_bytes(200, body, "application/manifest+json; charset=utf-8", cache=True)
+            return
+        if path == "/sw.js":
+            try:
+                body = (WEB_DIR / "sw.js").read_bytes()
+            except OSError:
+                self._send_json(404, {"error": "service worker not found"})
+                return
+            self._send_bytes(200, body, "application/javascript; charset=utf-8")
             return
         if path == "/api/status":
             self._send_json(200, self.service.status())
@@ -376,11 +432,16 @@ class ChatHandler(BaseHTTPRequestHandler):
         os._exit(0)
 
 
-def create_server(port: int = 8765, model_path: Optional[Path] = None) -> Tuple[ThreadingHTTPServer, ChatService]:
+def create_server(
+    port: int = 8765,
+    model_path: Optional[Path] = None,
+    host: Optional[str] = None,
+) -> Tuple[ThreadingHTTPServer, ChatService]:
     model = Path(model_path) if model_path else Path(os.environ.get("C299_MODEL", DEFAULT_MODEL))
+    bind_host = host or os.environ.get("C299_HOST", "127.0.0.1")
     service = ChatService(model)
     handler = type("C299ChatHandler", (ChatHandler,), {"service": service})
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    httpd = ThreadingHTTPServer((bind_host, port), handler)
     httpd.daemon_threads = True
     return httpd, service
 
@@ -404,12 +465,14 @@ def run_server(
     port: int = 8765,
     model_path: Optional[Path] = None,
     idle_timeout: float = 120.0,
+    host: Optional[str] = None,
 ) -> None:
-    httpd, service = create_server(port, model_path)
+    httpd, service = create_server(port, model_path, host)
+    bind_host = host or os.environ.get("C299_HOST", "127.0.0.1")
     service.ready = False
     service.start_loading()
     threading.Thread(target=_idle_watchdog, args=(service, idle_timeout), name="c299-idle", daemon=True).start()
-    logger.info("C299 Chat server listening on http://127.0.0.1:%d", port)
+    logger.info("C299 Chat server listening on http://%s:%d", bind_host, port)
     try:
         httpd.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:

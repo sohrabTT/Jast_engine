@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import gguf
 import numpy as np
 
+from .gguf_fast import FastGGUFReader
 from .logging import get_logger
 from .ops.quant_matvec import FusedGateUp, quant_from_gguf
 
@@ -388,7 +389,8 @@ class LFM3Model:
 
     def __init__(self):
         self.config = LFM3Config()
-        self.reader: Optional[gguf.GGUFReader] = None
+        self.reader: Optional[FastGGUFReader] = None
+        self.metadata: Dict[str, Any] = {}
         self.tensor_map: Dict[str, np.ndarray] = {}
         self.layers: List[LFM3Layer] = []
         self.loaded = False
@@ -396,34 +398,44 @@ class LFM3Model:
         self.inv_freq_full: Optional[np.ndarray] = None
         self.inv_freq_sliding: Optional[np.ndarray] = None
         self.rope_freqs: Optional[np.ndarray] = None
+        self.load_timings: Dict[str, float] = {}
 
     def load(self, path: str) -> None:
+        import time
         from pathlib import Path
 
         self.config = LFM3Config()
         self.reader = None
+        self.metadata = {}
         self.tensor_map = {}
         self.layers = []
         self.loaded = False
         self._tensors_by_name = {}
         self.rope_freqs = None
+        self.load_timings = {}
 
         model_path = Path(path)
         if not model_path.is_file():
             raise FileNotFoundError(f"Model file not found: {model_path}")
         logger.info("Loading LFM3 model from %s", model_path)
-        self.reader = gguf.GGUFReader(str(model_path))
+        t_reader = time.perf_counter()
+        reader = FastGGUFReader(str(model_path))
+        self.reader = reader
+        self.metadata = reader.metadata()
+        self._timings_reset()
         self._tensors_by_name = {}
-        for tensor in self.reader.tensors:
+        for tensor in reader.tensors:
             if tensor.name in self._tensors_by_name:
                 raise ValueError(f"Duplicate tensor in GGUF: {tensor.name}")
             self._tensors_by_name[tensor.name] = tensor
         if not self._tensors_by_name:
             raise ValueError("GGUF file contains no tensors")
+        self._record_timing("reader", time.perf_counter() - t_reader)
 
         self.config = LFM3Config.from_metadata(self._meta, set(self._tensors_by_name))
         cfg = self.config
 
+        t_weights = time.perf_counter()
         self.tok_embeddings = self._get_tensor("token_embd.weight")
         embed_shape = _weight_shape(self.tok_embeddings)
         if len(embed_shape) != 2 or embed_shape[1] != cfg.n_embd:
@@ -444,7 +456,7 @@ class LFM3Model:
             self.output_weight = self.tok_embeddings
 
         if "rope_freqs.weight" in self._tensors_by_name:
-            rope = np.asarray(self._get_tensor("rope_freqs.weight"), dtype=_F32).ravel()
+            rope = np.array(self._get_tensor("rope_freqs.weight"), dtype=_F32, order="C", copy=True).ravel()
             expected = cfg.head_dim // 2
             if rope.size != expected:
                 raise ValueError(
@@ -453,32 +465,46 @@ class LFM3Model:
             self.rope_freqs = rope
         self._build_rope_tables()
         self._init_layers()
+        self._record_timing("weights", time.perf_counter() - t_weights)
+        # Raw GGUF tensor views are no longer needed after weights are unpacked;
+        # release the mapping and tensor descriptors to lower resident memory.
+        self._tensors_by_name = {}
+        self.reader = None
         self.loaded = True
         n_attn = sum(1 for layer in self.layers if layer.is_attention)
+        self._record_timing("total", time.perf_counter() - t_reader)
         logger.info(
-            "LFM3 loaded: arch=%s layers=%d attention=%d sliding=%d full=%d "
+            "LFM3 loaded in %.2fs (weights %.2fs): arch=%s layers=%d attention=%d sliding=%d full=%d "
             "embd=%d ff=%d heads=%d kv=%s head_dim=%d v_head_dim=%d vocab=%d "
             "window=%d shortconv=%d",
+            self.load_timings.get("total", 0.0), self.load_timings.get("weights", 0.0),
             cfg.arch, cfg.n_layers, n_attn, len(cfg.sliding_attention_layers),
             len(cfg.full_attention_layers), cfg.n_embd, cfg.n_ff, cfg.n_heads,
             cfg.n_kv_heads, cfg.head_dim, cfg.v_head_dim, cfg.vocab_size,
             cfg.sliding_window, cfg.shortconv_kernel,
         )
 
+    def _timings_reset(self) -> None:
+        self.load_timings = {}
+
+    def _record_timing(self, name: str, seconds: float) -> None:
+        self.load_timings[name] = seconds
+
+    def warmup(self) -> None:
+        """Compile inference kernels before the first user request."""
+        from .ops.quant_matvec import warmup_kernels
+
+        warmup_kernels()
+
     def _meta(self, key: str, default=None):
+        if key in self.metadata:
+            return self.metadata[key]
         if self.reader is None:
             return default
         field_ = self.reader.fields.get(key)
         if field_ is None:
             return default
-        try:
-            val = field_.contents()
-        except Exception:
-            try:
-                val = field_.parts[-1].tolist()
-            except Exception:
-                return default
-        return default if val is None else val
+        return field_.contents()
 
     @staticmethod
     def _weight_shape(w) -> Tuple[int, ...]:
@@ -497,12 +523,11 @@ class LFM3Model:
             raise ValueError(f"Required tensor '{name}' is missing from the GGUF file")
         try:
             if tensor.tensor_type == gguf.GGMLQuantizationType.F32:
-                arr = np.ascontiguousarray(
-                    gguf.dequantize(tensor.data, tensor.tensor_type), dtype=_F32
-                )
+                arr = np.array(tensor.data, dtype=_F32, order="C", copy=True)
             elif tensor.tensor_type in self._float_quant_types():
-                arr = np.ascontiguousarray(
-                    gguf.dequantize(tensor.data, tensor.tensor_type), dtype=_F32
+                arr = np.array(
+                    gguf.dequantize(tensor.data, tensor.tensor_type),
+                    dtype=_F32, order="C", copy=True,
                 )
             else:
                 arr = quant_from_gguf(tensor)

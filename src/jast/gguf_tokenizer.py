@@ -4,14 +4,44 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-import gguf
 import numpy as np
 
+from .gguf_fast import FastGGUFReader
 from .logging import get_logger
 
 logger = get_logger(__name__)
+
+
+class IncrementalDecoder:
+    """Incremental text decoder that avoids re-decoding the full response per token.
+
+    Byte-level BPE tokens can end in an incomplete UTF-8 sequence; such tokens
+    stay pending until following tokens complete the character.
+    """
+
+    def __init__(self, tokenizer: "GGUFTokenizer"):
+        self.tokenizer = tokenizer
+        self._pending: List[int] = []
+        self.text = ""
+
+    def add(self, token_id: int) -> str:
+        self._pending.append(int(token_id))
+        text = self.tokenizer.decode(self._pending, skip_special_tokens=True)
+        if text.endswith("\ufffd"):
+            return ""
+        self._pending.clear()
+        self.text += text
+        return text
+
+    def finish(self) -> str:
+        if not self._pending:
+            return ""
+        text = self.tokenizer.decode(self._pending, skip_special_tokens=True)
+        self._pending.clear()
+        self.text += text
+        return text
 
 
 class GGUFTokenizer:
@@ -23,11 +53,17 @@ class GGUFTokenizer:
     found next to the GGUF, the project's `models/ref/tokenizer.json` is used.
     """
 
-    def __init__(self, gguf_path: str | Path) -> None:
+    def __init__(self, gguf_path: str | Path, metadata: Optional[Dict[str, Any]] = None) -> None:
         from tokenizers import Tokenizer
 
         self.gguf_path = Path(gguf_path)
-        self.reader = gguf.GGUFReader(str(self.gguf_path))
+        if metadata is None:
+            reader = FastGGUFReader(str(self.gguf_path))
+            self._metadata = reader.metadata()
+            self.reader = None
+        else:
+            self.reader = None
+            self._metadata = metadata
         self.chat_template = self._meta_str("tokenizer.chat_template")
         self.meta_add_bos = self._meta_bool("tokenizer.ggml.add_bos_token", False)
         self.meta_add_eos = self._meta_bool("tokenizer.ggml.add_eos_token", False)
@@ -115,44 +151,34 @@ class GGUFTokenizer:
             )
         return None
 
+    def _meta_value(self, key: str) -> Any:
+        return self._metadata.get(key)
+
     def _meta_int(self, key: str) -> Optional[int]:
-        field = self.reader.fields.get(key)
-        if field is None:
+        val = self._meta_value(key)
+        if val is None:
             return None
         try:
-            val = field.contents()
-            return int(val)
-        except Exception:
-            try:
-                return int(field.parts[-1].item())
-            except Exception:
-                return None
+            arr = np.asarray(val).ravel()
+            return int(arr[0]) if arr.size else None
+        except (TypeError, ValueError):
+            return None
 
     def _meta_str(self, key: str) -> Optional[str]:
-        field = self.reader.fields.get(key)
-        if field is None:
-            return None
-        try:
-            val = field.contents()
-        except Exception:
-            return None
+        val = self._meta_value(key)
         if val is None:
             return None
         return str(val)
 
     def _meta_bool(self, key: str, default: bool) -> bool:
-        field = self.reader.fields.get(key)
-        if field is None:
+        val = self._meta_value(key)
+        if val is None:
             return default
         try:
-            val = field.contents()
             arr = np.asarray(val).ravel()
             return bool(arr[0]) if arr.size else default
-        except Exception:
-            try:
-                return bool(field.parts[-1].item())
-            except Exception:
-                return default
+        except (TypeError, ValueError):
+            return default
 
     def _find_tokenizer_json(self) -> Optional[Path]:
         candidates: List[Path] = []
@@ -226,3 +252,6 @@ class GGUFTokenizer:
 
     def get_vocab_size(self) -> int:
         return self.vocab_size
+
+    def new_incremental_decoder(self) -> IncrementalDecoder:
+        return IncrementalDecoder(self)

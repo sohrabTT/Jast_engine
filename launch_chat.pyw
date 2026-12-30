@@ -77,21 +77,25 @@ def _find_existing() -> int | None:
     return None
 
 
-def _port_free(port: int) -> bool:
+def _port_free(port: int, host: str = "127.0.0.1") -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            s.bind(("127.0.0.1", port))
+            s.bind((host, port))
             return True
         except OSError:
             return False
 
 
-def _choose_port() -> int:
+def _choose_port(host: str = "127.0.0.1") -> int:
     for port in range(BASE_PORT, BASE_PORT + PORT_TRIES):
-        if _port_free(port):
+        if _port_free(port, host):
             return port
     raise RuntimeError("No free local port found for C299 Chat")
+
+
+def _connect_host(host: str) -> str:
+    return "127.0.0.1" if host in ("", "0.0.0.0", "::", None) else host
 
 
 def _browser_candidates() -> list[Path]:
@@ -108,8 +112,8 @@ def _browser_candidates() -> list[Path]:
     return [p for p in paths if p.is_file()]
 
 
-def _open_window(port: int) -> None:
-    url = f"http://127.0.0.1:{port}/"
+def _open_window(port: int, host: str = "127.0.0.1") -> None:
+    url = f"http://{_connect_host(host)}:{port}/"
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     for exe in _browser_candidates():
         try:
@@ -136,10 +140,10 @@ def _open_window(port: int) -> None:
     webbrowser.open(url, new=2)
 
 
-def _wait_until_live(port: int, timeout: float = 12.0) -> bool:
+def _wait_until_live(port: int, timeout: float = 12.0, host: str = "127.0.0.1") -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
-        data = _get_json(f"http://127.0.0.1:{port}{SERVER_PATH}", timeout=0.5)
+        data = _get_json(f"http://{_connect_host(host)}:{port}{SERVER_PATH}", timeout=0.5)
         if data and data.get("app") == "c299-chat":
             return True
         time.sleep(0.15)
@@ -151,7 +155,10 @@ def main() -> int:
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--model", default=None)
+    parser.add_argument("--host", default=os.environ.get("C299_HOST", "127.0.0.1"),
+                        help="Bind address (use 0.0.0.0 to allow trusted LAN/mobile access)")
     args = parser.parse_args()
+    bind_host = args.host
 
     _redirect_streams()
     _setup_logging()
@@ -165,7 +172,7 @@ def main() -> int:
             _open_window(existing)
             return 0
 
-    port = args.port or _choose_port()
+    port = args.port or _choose_port(bind_host)
     start_error: list[str] = []
     ready_event = threading.Event()
 
@@ -174,7 +181,7 @@ def main() -> int:
             from jast.chat_server import run_server
 
             ready_event.set()
-            run_server(port=port, model_path=Path(args.model) if args.model else None)
+            run_server(port=port, model_path=Path(args.model) if args.model else None, host=bind_host)
         except Exception as exc:  # pragma: no cover - UI fallback
             start_error.append(f"{type(exc).__name__}: {exc}")
             logging.getLogger("jast").exception("server failed to start")
@@ -188,13 +195,13 @@ def main() -> int:
         _message_box("راه‌اندازی C299 Chat ناموفق بود:\n\n" + start_error[0])
         return 1
 
-    if not _wait_until_live(port):
+    if not _wait_until_live(port, host=bind_host):
         msg = start_error[0] if start_error else "سرور محلی پاسخ نداد. جزئیات در فایل log آمده است:\n" + str(LOG_FILE)
         _message_box("راه‌اندازی C299 Chat ناموفق بود:\n\n" + msg)
         return 1
 
     if not args.no_browser:
-        _open_window(port)
+        _open_window(port, bind_host)
 
     while thread.is_alive():
         thread.join(0.5)
