@@ -85,7 +85,8 @@ The app stores logs, browser profile, and cache under `data/` (ignored by Git). 
 - Safe built-in tools: `calculator`, `get_time`, `read_file`, `search_files`, and opt-in `write_note` (requires `"allow_write": true`).
 - Files are restricted to the workspace directory (`data/workspace` or `C299_WORKSPACE`); path traversal is rejected.
 - The model emits one action at a time; the default format is LFM3's native XML tool call (`<tool_call><function=...><parameter=...>`), while the JSON `call/final/ask` format remains available via `"tool_format":"json"`. The loop has at most 4 steps, parser validation, one repair retry, and system-prefix KV-cache reuse.
-- `calculator` and `get_time` use deterministic fixed answer templates after the tool result (no second model call).
+- `calculator` and `get_time` use deterministic fixed answer templates only when they are the sole routed tool (multi-step requests such as calculate-then-save-note continue the loop).
+- Agent decisions are greedy (`temperature=0`) so tool selection is deterministic and reproducible; final answers use the normal sampling settings.
 - SSE emits `route`, `tool_start`, `tool_result`, `text`, `error`, and final `done` events; `done.timings` breaks down prefix build, decision prefill/decode, final prefill/decode and tool time, alongside decision/final token counts.
 
 ```bash
@@ -99,6 +100,7 @@ Evaluation harness (60 Persian/English cases; offline router run is instant, mod
 ```bash
 python scripts/eval_agent.py --offline
 python scripts/eval_agent.py --only-agent --limit 12 --format xml
+python scripts/eval_agent.py --cases tests/fixtures/agent_holdout.jsonl --offline
 ```
 
 The router is intentionally deterministic first; an optional lightweight embedding/classifier router can be attached later without changing the orchestrator.

@@ -69,6 +69,8 @@ def run_model_eval(
     tool_format: str = "xml",
     max_steps: int = 4,
     allow_write: bool = False,
+    max_tokens: int = 32,
+    progress=None,
 ) -> Dict[str, Any]:
     router = Router()
     with tempfile.TemporaryDirectory(prefix="c299-agent-eval-") as tmp:
@@ -90,27 +92,35 @@ def run_model_eval(
             expected_args = case.get("expected_args") or {}
             expected_contains = str(case.get("expected_final_contains", ""))
             if decision.mode != "agent":
-                rows.append(
-                    {
-                        "id": case["id"],
-                        "route_ok": expected_mode == "direct",
-                        "tool_ok": expected_mode != "agent",
-                        "args_ok": expected_mode != "agent",
-                        "final_ok": expected_mode != "agent",
-                        "seconds": 0.0,
-                        "tools": [],
-                        "error": None,
-                    }
-                )
+                row = {
+                    "id": case["id"],
+                    "route_ok": expected_mode == "direct",
+                    "tool_ok": expected_mode != "agent",
+                    "args_ok": expected_mode != "agent",
+                    "final_ok": expected_mode != "agent",
+                    "seconds": 0.0,
+                    "tools": [],
+                    "error": None,
+                }
+                rows.append(row)
+                if progress:
+                    progress(row)
                 continue
             events: List[Dict[str, Any]] = []
             t0 = time.perf_counter()
             error = None
             try:
+                case_allow_write = allow_write or bool(case.get("allow_write", False))
                 agent.run(
                     case["messages"],
                     decision,
-                    {"tool_format": tool_format, "max_steps": max_steps, "allow_write": allow_write, "max_tokens": 64},
+                    {
+                        "tool_format": tool_format,
+                        "max_steps": max_steps,
+                        "allow_write": case_allow_write,
+                        "max_tokens": max_tokens,
+                        "temperature": 0.0,
+                    },
                     lambda ev: events.append(ev) or True,
                 )
             except Exception as exc:
@@ -133,20 +143,21 @@ def run_model_eval(
                     for args in matched
                 )
             done = [e for e in events if e.get("done")]
-            rows.append(
-                {
-                    "id": case["id"],
-                    "route_ok": expected_mode == "agent",
-                    "tool_ok": tool_match,
-                    "args_ok": args_ok,
-                    "final_ok": final_ok if not error else False,
-                    "seconds": round(seconds, 3),
-                    "tools": selected,
-                    "text": text[:300],
-                    "done": done[-1] if done else None,
-                    "error": error or next((e.get("error") for e in events if e.get("error")), None),
-                }
-            )
+            row = {
+                "id": case["id"],
+                "route_ok": expected_mode == "agent",
+                "tool_ok": tool_match,
+                "args_ok": args_ok,
+                "final_ok": final_ok if not error else False,
+                "seconds": round(seconds, 3),
+                "tools": selected,
+                "text": text[:300],
+                "done": done[-1] if done else None,
+                "error": error or next((e.get("error") for e in events if e.get("error")), None),
+            }
+            rows.append(row)
+            if progress:
+                progress(row)
         total = len(rows)
         return {
             "total": total,

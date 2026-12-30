@@ -1,0 +1,20 @@
+{"id":"h_chat_1","messages":[{"role":"user","content":"صبح بخیر! امروز حالت چطوره؟"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"h_chat_2","messages":[{"role":"user","content":"یک جمله انگیزشی کوتاه بگو."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"h_chat_3","messages":[{"role":"user","content":"Explain gravity in simple terms."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"h_chat_4","messages":[{"role":"user","content":"Write a haiku about winter."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"h_chat_5","messages":[{"role":"user","content":"معنی کلمه serendipity چیست؟"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"h_chat_6","messages":[{"role":"user","content":"How do I make tea?"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"h_chat_7","messages":[{"role":"user","content":"سه مزیت ورزش کردن را بگو."}],"expected_mode":"direct","expected_tools":[]}
+{"id":"h_chat_8","messages":[{"role":"user","content":"What is the capital of Italy?"}],"expected_mode":"direct","expected_tools":[]}
+{"id":"h_calc_1","messages":[{"role":"user","content":"۲۳ ضربدر ۴ را محاسبه کن"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"92"}
+{"id":"h_calc_2","messages":[{"role":"user","content":"please compute 88 / 4"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"22"}
+{"id":"h_time_1","messages":[{"role":"user","content":"الان ساعت چنده؟"}],"expected_mode":"agent","expected_tools":["get_time"]}
+{"id":"h_time_2","messages":[{"role":"user","content":"What day is today?"}],"expected_mode":"agent","expected_tools":["get_time"]}
+{"id":"h_file_1","messages":[{"role":"user","content":"لطفاً محتوای فایل notes/todo.md را بخوان"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_args":{"path":"notes/todo.md"},"expected_final_contains":"milk"}
+{"id":"h_file_2","messages":[{"role":"user","content":"Can you open notes/report.md?"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_final_contains":"120"}
+{"id":"h_search_1","messages":[{"role":"user","content":"کلمه milk را در فایل‌های ورک‌اسپیس پیدا کن"}],"expected_mode":"agent","expected_tools":["search_files"],"expected_final_contains":"todo.md"}
+{"id":"h_search_2","messages":[{"role":"user","content":"grep for revenue in the workspace"}],"expected_mode":"agent","expected_tools":["search_files"],"expected_final_contains":"report.md"}
+{"id":"h_write_1","messages":[{"role":"user","content":"یک یادداشت با نام notes/plan.md بساز و متن آن test باشد"}],"expected_mode":"agent","expected_tools":["write_note"],"allow_write":true}
+{"id":"h_write_2","messages":[{"role":"user","content":"Save the text hello world into notes/hello.txt"}],"expected_mode":"agent","expected_tools":["write_note"],"allow_write":true}
+{"id":"h_multi_1","messages":[{"role":"user","content":"15*4 را محاسبه کن و نتیجه را در یادداشت notes/result.md بنویس"}],"expected_mode":"agent","expected_tools":["calculator","write_note"],"allow_write":true,"expected_final_contains":"60"}
+{"id":"h_multi_2","messages":[{"role":"user","content":"Read notes/report.md and save a note notes/summary2.md with its content"}],"expected_mode":"agent","expected_tools":["read_file"],"allow_write":true}

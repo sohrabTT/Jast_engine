@@ -159,7 +159,7 @@ class AgentOrchestrator:
             observations.append((action.tool, observation))
             tools_used.append(action.tool)
 
-            if result.ok and action.tool in _FAST_FINAL_TOOLS:
+            if result.ok and action.tool in _FAST_FINAL_TOOLS and len(tool_names) == 1:
                 answer = self._fixed_tool_answer(action.tool, result.content, clean)
                 emit({"text": answer})
                 self._emit_done(

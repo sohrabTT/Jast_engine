@@ -23,6 +23,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--max-steps", type=int, default=4)
     parser.add_argument("--allow-write", action="store_true")
+    parser.add_argument("--max-tokens", type=int, default=32)
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
@@ -48,9 +49,18 @@ def main() -> int:
         model = LFM3Model()
         model.load(str(args.model))
         tok = GGUFTokenizer(args.model, metadata=model.metadata)
+        def progress(row):
+            print(
+                f"[eval] {row['id']}: tool_ok={row['tool_ok']} args_ok={row['args_ok']} "
+                f"final_ok={row['final_ok']} {row['seconds']}s {row.get('tools')} "
+                f"err={row.get('error')}",
+                flush=True,
+            )
+
         report = run_model_eval(
             model, tok, cases, tool_format=args.format,
             max_steps=args.max_steps, allow_write=args.allow_write,
+            max_tokens=args.max_tokens, progress=progress,
         )
     summary = {k: v for k, v in report.items() if k != "results"}
     print(json.dumps(summary, ensure_ascii=False, indent=2))

@@ -76,7 +76,7 @@ class AgentConfig:
     max_steps: int = 4
     max_decision_tokens: int = 96
     max_final_tokens: int = 512
-    decision_temperature: float = 0.15
+    decision_temperature: float = 0.0  # greedy: deterministic tool decisions
     decision_top_k: int = 20
     decision_top_p: float = 0.9
     context_token_limit: int = 1536

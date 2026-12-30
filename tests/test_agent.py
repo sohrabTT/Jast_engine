@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -85,6 +86,12 @@ def test_eval_fixture_offline_metrics():
     report = run_offline(cases)
     assert report["route_accuracy"] >= 0.95
     assert report["tool_selection_accuracy"] >= 0.95
+
+
+def test_holdout_fixture_is_valid_and_unseen_size():
+    holdout = load_cases(Path(__file__).resolve().parent / "fixtures" / "agent_holdout.jsonl")
+    assert len(holdout) == 20
+    assert all({"id", "messages", "expected_mode"} <= set(c) for c in holdout)
 
 
 def test_builtin_tools_safety_and_workspace(tmp_path):
@@ -175,8 +182,9 @@ class _FakeTok:
 
 
 class _FakeModel:
-    def __init__(self, tok):
+    def __init__(self, tok, multi_step=False):
         self.tok = tok
+        self.multi_step = multi_step
         self.script = []
         self.prompts = []
 
@@ -188,9 +196,15 @@ class _FakeModel:
             self.prompts.append(text)
             self.script = []
             if "Tool observations:" in text:
-                self.script = self.tok.encode("42")
-            elif "OBSERVATION" in text:
+                self.script = self.tok.encode("saved 42")
+            elif "OBSERVATION (write_note)" in text:
                 self.script = self.tok.encode('{"action":"final"}')
+            elif "OBSERVATION" in text:
+                if self.multi_step:
+                    action = {"action": "call", "tool": "write_note", "args": {"path": "notes/calc.md", "content": "6*7 = 42"}}
+                    self.script = self.tok.encode(json.dumps(action, separators=(",", ":")))
+                else:
+                    self.script = self.tok.encode('{"action":"final"}')
             else:
                 self.script = self.tok.encode('{"action":"call","tool":"calculator","args":{"expression":"6*7"}}')
         return np.zeros((1, self.tok.vocab_size), dtype=np.float32)
@@ -217,3 +231,27 @@ def test_orchestrator_tool_loop_with_fake_model(tmp_path):
     assert done.get("fixed_answer") is True
     assert len(model.prompts) >= 2  # system prefix + decision
     assert "timings" in done
+
+
+def test_orchestrator_continues_after_calculator_when_note_requested(tmp_path):
+    tok = _FakeTok()
+    model = _FakeModel(tok, multi_step=True)
+    agent = AgentOrchestrator(
+        model, tok, config=AgentConfig(max_steps=4, max_decision_tokens=200, max_final_tokens=10, workspace_root=str(tmp_path))
+    )
+    events = []
+    decision = RouteDecision("agent", "math+write", ("calculator", "write_note"), 0.9)
+    agent.run(
+        _user("17*23 را حساب کن و در یادداشت بنویس"),
+        decision,
+        {"tool_format": "json", "allow_write": True},
+        lambda e: events.append(e) or True,
+    )
+    started = [e.get("tool_start") for e in events if e.get("tool_start")]
+    assert started == ["calculator", "write_note"]
+    note = tmp_path / "notes" / "calc.md"
+    assert note.is_file() and "42" in note.read_text(encoding="utf-8")
+    assert any(e.get("tool_result") == "write_note" and e.get("ok") for e in events)
+    done = [e for e in events if e.get("done")][-1]
+    assert done["tools"] == ["calculator", "write_note"]
+    assert done.get("fixed_answer") is not True
