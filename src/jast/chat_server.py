@@ -58,6 +58,7 @@ class ChatService:
         self._loader: Optional[threading.Thread] = None
         self.stage = "starting"
         self.load_timings: Dict[str, float] = {}
+        self.agent: Optional[Any] = None
 
     def touch(self) -> None:
         self.last_seen = time.monotonic()
@@ -97,8 +98,12 @@ class ChatService:
             self.load_timings = dict(getattr(model, "load_timings", {}))
             self.load_timings["tokenizer"] = tokenizer_seconds
             self.load_timings["warmup"] = warmup_seconds
+            from .agent import AgentOrchestrator
+
             self.model = model
             self.tokenizer = tokenizer
+            workspace = Path(os.environ.get("C299_WORKSPACE", str(ROOT / "data" / "workspace")))
+            self.agent = AgentOrchestrator(model, tokenizer, workspace_root=workspace)
             self.load_seconds = time.time() - self.load_started
             self.ready = True
             self._load_done_at = time.time()
@@ -128,6 +133,7 @@ class ChatService:
             "model": self.model_path.name,
             "load_seconds": round(self.load_seconds, 2) if self.load_seconds else None,
             "load_timings": {k: round(v, 3) for k, v in self.load_timings.items()} if self.ready else None,
+            "agent": self.agent is not None,
         }
 
     def reset(self) -> None:
@@ -137,6 +143,20 @@ class ChatService:
 
     def request_stop(self) -> None:
         self.stop_event.set()
+
+    def _clean_messages(self, messages: List[Dict[str, str]]) -> List[Dict[str, str]]:
+        clean: List[Dict[str, str]] = []
+        for m in messages:
+            role = str(m.get("role", "user"))
+            content = str(m.get("content", ""))
+            if role not in ("system", "user", "assistant"):
+                continue
+            if not content.strip():
+                continue
+            clean.append({"role": role, "content": content})
+        if not clean or clean[-1]["role"] != "user":
+            raise ValueError("messages must end with a user message")
+        return clean
 
     def _build_prompt(self, messages: List[Dict[str, str]]) -> List[int]:
         assert self.tokenizer is not None
@@ -174,6 +194,21 @@ class ChatService:
 
         with self.gen_lock:
             self.stop_event.clear()
+            if options.get("agent"):
+                if self.agent is None:
+                    raise RuntimeError("agent runtime is not ready")
+                clean = self._clean_messages(messages)
+                t_route = time.perf_counter()
+                decision = self.agent.router.route(clean, options)
+                emit({"route": decision.as_dict()})
+                logger.info(
+                    "agent route: mode=%s intent=%s tools=%s confidence=%.2f",
+                    decision.mode, decision.intent, list(decision.tools), decision.confidence,
+                )
+                if decision.mode == "agent":
+                    self.agent.run(clean, decision, options, emit, self.stop_event, t_route)
+                    return
+                messages = clean
             t0 = time.perf_counter()
             prompt_ids = self._build_prompt(messages)
             model = self.model
@@ -365,6 +400,8 @@ class ChatHandler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/chat":
             self._handle_chat()
+        elif path == "/api/agent/chat":
+            self._handle_chat(agent_mode=True)
         elif path == "/api/stop":
             self.service.request_stop()
             self._send_json(200, {"ok": True})
@@ -380,7 +417,7 @@ class ChatHandler(BaseHTTPRequestHandler):
         else:
             self._send_json(404, {"error": "not found"})
 
-    def _handle_chat(self) -> None:
+    def _handle_chat(self, agent_mode: bool = False) -> None:
         try:
             data = self._read_json()
             messages = data.get("messages")
@@ -394,6 +431,12 @@ class ChatHandler(BaseHTTPRequestHandler):
             return
 
         options = {k: data.get(k) for k in ("max_tokens", "temperature", "top_k", "top_p") if data.get(k) is not None}
+        if agent_mode:
+            options["agent"] = True
+            if data.get("allow_write") is not None:
+                options["allow_write"] = bool(data.get("allow_write"))
+            if data.get("max_steps") is not None:
+                options["max_steps"] = int(data.get("max_steps"))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-transform")

@@ -77,6 +77,24 @@ powershell -ExecutionPolicy Bypass -File scripts\install_desktop_icon.ps1 -Pytho
 
 The app stores logs, browser profile, and cache under `data/` (ignored by Git). The default endpoint is `http://127.0.0.1:8765/`.
 
+### Local agent API
+
+`POST /api/agent/chat` accepts the same `messages` payload and runs a bounded deterministic agent loop around LFM3:
+
+- Rule-based router keeps normal chat on the fast direct path and only enters the tool loop for file/math/time/note/agent intents.
+- Safe built-in tools: `calculator`, `get_time`, `read_file`, `search_files`, and opt-in `write_note` (requires `"allow_write": true`).
+- Files are restricted to the workspace directory (`data/workspace` or `C299_WORKSPACE`); path traversal is rejected.
+- The model emits one JSON action at a time (`call`, `final`, `ask`) with at most 4 steps, parser validation, one repair retry, and system-prefix KV-cache reuse.
+- SSE emits `route`, `tool_start`, `tool_result`, `text`, `error`, and final `done` events.
+
+```bash
+curl -N http://127.0.0.1:8765/api/agent/chat \
+  -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"Calculate 17*23"}],"max_tokens":64}'
+```
+
+The router is intentionally deterministic first; an optional lightweight embedding/classifier router can be attached later without changing the orchestrator.
+
 ### Mobile / PWA
 
 The web UI is responsive and ships a web app manifest and service worker, so it can be installed as a standalone PWA on Android/iOS/desktop from a supported browser. To open the chat from a phone on the same trusted network, start the server with `--host 0.0.0.0` (or set `C299_HOST=0.0.0.0`) and browse to `http://<computer-ip>:8765/`. The server has no authentication, so only expose it on a network you trust; the default remains loopback-only.
@@ -89,6 +107,7 @@ The engine/API layer is kept independent from the desktop launcher so a native A
 | --- | --- | --- |
 | `/api/status` | GET | Model load status and load time |
 | `/api/chat` | POST | SSE streaming chat completion |
+| `/api/agent/chat` | POST | Bounded local agent loop with safe tools (SSE) |
 | `/api/stop` | POST | Stop current generation |
 | `/api/reset` | POST | Clear chat KV cache |
 | `/api/ping` | POST | Client heartbeat |

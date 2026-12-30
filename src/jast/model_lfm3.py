@@ -230,6 +230,14 @@ class LFM3Cache:
         self.kv_len.clear()
         self.conv.clear()
 
+    def clone(self) -> "LFM3Cache":
+        out = LFM3Cache(pos=self.pos)
+        out.k = {idx: arr.copy() for idx, arr in self.k.items()}
+        out.v = {idx: arr.copy() for idx, arr in self.v.items()}
+        out.kv_len = dict(self.kv_len)
+        out.conv = {idx: arr.copy() for idx, arr in self.conv.items()}
+        return out
+
 
 def _linear(x: np.ndarray, w) -> np.ndarray:
     """x: (..., K) fp32; w: quantized matrix or fp32 ndarray (N, K) -> (..., N) fp32."""
