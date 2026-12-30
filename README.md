@@ -107,13 +107,14 @@ The main runtime is in `src/jast/model_lfm3.py` and `src/jast/ops/quant_matvec.p
   - Raw memmap tensor views are released after unpacking (RSS ~3.7 GB → ~2.3 GB in the development run)
 - **Quantization**: GGUF `Q4_K` and `Q6_K` tensors are unpacked once into compact 8-bit codes with block scales; kernels read codes and scales directly.
 - **Decode optimizations**:
-  - 8-row blocked Q4_K matvec kernel and 8-row blocked Q6_K matvec kernel
+  - 8-row blocked Q4_K matvec kernel and paired-group 8-row Q6_K matvec kernel
   - 4-row fused FFN `silu(gate) * up` kernel
+  - Compiled Numba RMSNorm kernel shared by all norm sites
   - Grouped attention without `repeat` copies and preallocated KV buffers
   - Fast top-k/top-p sampling
   - JIT kernel warmup during model load so first response avoids compile delay (compiled kernels are cached)
 - **Prefill optimizations**:
-  - Contiguous-output 4-token Q4_K/Q6_K matmul kernels for small batches (`T < 80`), avoiding strided writes
+  - Tiled contiguous-output Q4_K/Q6_K prefill matmul kernels (`T < 80`) that keep a row block hot while iterating over all token groups, avoiding repeated weight streams and strided writes
   - Parallel dequantization followed by BLAS GEMM for larger batches
   - Full-prefix logits match incremental cached decoding to within ~7e-5 max absolute difference
 - **Streaming optimizations**:
@@ -121,7 +122,7 @@ The main runtime is in `src/jast/model_lfm3.py` and `src/jast/ops/quant_matvec.p
   - `TCP_NODELAY` on the local HTTP stream and animation-frame-throttled markdown rendering in the UI
 - **Fallback**: if Numba is unavailable, NumPy implementations are used.
 
-Benchmark on the development laptop (Intel i5-1035G7, 16 GB RAM, cached JIT): model ready in ~2.5 s (was ~27 s), short-prompt prefill ~0.8–1.0 s for 25 tokens, and decode ~0.095 s/token (~10 tok/s); T=21 prefill ~0.8 s and T=32 ~1.2 s. Results vary with CPU load and thermal state. Native compiled AVX2 kernels remain future work; the current optimized path uses Numba's LLVM JIT plus contiguous blocked loops.
+Benchmark on the development laptop (Intel i5-1035G7, 16 GB RAM, cached JIT): model ready in ~2.5 s (was ~27 s), short-prompt prefill ~0.8–0.9 s for 25 tokens, and decode ~0.085–0.09 s/token (~11–12 tok/s); T=21 prefill ~0.75 s, T=32 ~1.10 s, T=40 ~1.43 s. Results vary with CPU load and thermal state. Native compiled AVX2 kernels remain future work; the current optimized path uses Numba's LLVM JIT plus contiguous blocked/tiled loops.
 
 ## Project Structure
 

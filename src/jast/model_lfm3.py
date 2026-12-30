@@ -22,6 +22,7 @@ import numpy as np
 
 from .gguf_fast import FastGGUFReader
 from .logging import get_logger
+from .ops.nn import rms_norm
 from .ops.quant_matvec import FusedGateUp, quant_from_gguf
 
 logger = get_logger(__name__)
@@ -255,9 +256,7 @@ class LFM3Layer:
         self.cfg = cfg
 
     def _rms_norm(self, x, weight):
-        x = x.astype(_F32, copy=False)
-        var = np.mean(x * x, axis=-1, keepdims=True)
-        return (x / np.sqrt(var + self.cfg.rms_norm_eps)) * weight
+        return rms_norm(x, weight, self.cfg.rms_norm_eps)
 
     @staticmethod
     def _silu(x):
@@ -492,8 +491,10 @@ class LFM3Model:
 
     def warmup(self) -> None:
         """Compile inference kernels before the first user request."""
+        from .ops.nn import warmup_nn_kernels
         from .ops.quant_matvec import warmup_kernels
 
+        warmup_nn_kernels()
         warmup_kernels()
 
     def _meta(self, key: str, default=None):
@@ -618,9 +619,7 @@ class LFM3Model:
             self.layers.append(LFM3Layer(i, is_attn, is_sliding, kv_heads, weights, cfg))
 
     def _rms_norm(self, x, weight):
-        x = x.astype(_F32, copy=False)
-        var = np.mean(x * x, axis=-1, keepdims=True)
-        return (x / np.sqrt(var + self.config.rms_norm_eps)) * weight
+        return rms_norm(x, weight, self.config.rms_norm_eps)
 
     def _rope_cos_sin(self, positions, kind):
         inv = self.inv_freq_sliding if kind == "sliding" else self.inv_freq_full

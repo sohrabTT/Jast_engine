@@ -193,9 +193,10 @@ if _HAVE_NUMBA:
             out[r] = acc
 
     @njit(cache=True, fastmath=True, parallel=True)
-    def _q6k_matvec8_nb(q, scale, x, sx32, out):
-        n = q.shape[0]
-        ng = q.shape[1]
+    def _q6k_matvec8_nb(qp, scale, x, sx32, out):
+        """8-row Q6_K matvec; qp is q reshaped to (n_out, ng//2, 32)."""
+        n = qp.shape[0]
+        npair = qp.shape[1]
         nb = n // 8
         for bi in prange(nb):
             r0 = bi * 8
@@ -207,35 +208,55 @@ if _HAVE_NUMBA:
             a5 = np.float32(0.0)
             a6 = np.float32(0.0)
             a7 = np.float32(0.0)
-            for j in range(ng):
-                d0 = np.float32(0.0)
-                d1 = np.float32(0.0)
-                d2 = np.float32(0.0)
-                d3 = np.float32(0.0)
-                d4 = np.float32(0.0)
-                d5 = np.float32(0.0)
-                d6 = np.float32(0.0)
-                d7 = np.float32(0.0)
-                base = j * 16
+            for p in range(npair):
+                j0 = 2 * p
+                j1 = j0 + 1
+                sm0 = sx32[j0]
+                sm1 = sx32[j1]
+                da0 = np.float32(0.0)
+                da1 = np.float32(0.0)
+                da2 = np.float32(0.0)
+                da3 = np.float32(0.0)
+                da4 = np.float32(0.0)
+                da5 = np.float32(0.0)
+                da6 = np.float32(0.0)
+                da7 = np.float32(0.0)
+                db0 = np.float32(0.0)
+                db1 = np.float32(0.0)
+                db2 = np.float32(0.0)
+                db3 = np.float32(0.0)
+                db4 = np.float32(0.0)
+                db5 = np.float32(0.0)
+                db6 = np.float32(0.0)
+                db7 = np.float32(0.0)
+                base = p * 32
                 for k in range(16):
-                    xv = x[base + k]
-                    d0 += np.float32(q[r0, j, k]) * xv
-                    d1 += np.float32(q[r0 + 1, j, k]) * xv
-                    d2 += np.float32(q[r0 + 2, j, k]) * xv
-                    d3 += np.float32(q[r0 + 3, j, k]) * xv
-                    d4 += np.float32(q[r0 + 4, j, k]) * xv
-                    d5 += np.float32(q[r0 + 5, j, k]) * xv
-                    d6 += np.float32(q[r0 + 6, j, k]) * xv
-                    d7 += np.float32(q[r0 + 7, j, k]) * xv
-                sm = sx32[j]
-                a0 += (d0 - sm) * scale[r0, j]
-                a1 += (d1 - sm) * scale[r0 + 1, j]
-                a2 += (d2 - sm) * scale[r0 + 2, j]
-                a3 += (d3 - sm) * scale[r0 + 3, j]
-                a4 += (d4 - sm) * scale[r0 + 4, j]
-                a5 += (d5 - sm) * scale[r0 + 5, j]
-                a6 += (d6 - sm) * scale[r0 + 6, j]
-                a7 += (d7 - sm) * scale[r0 + 7, j]
+                    xv0 = x[base + k]
+                    xv1 = x[base + 16 + k]
+                    da0 += np.float32(qp[r0, p, k]) * xv0
+                    da1 += np.float32(qp[r0 + 1, p, k]) * xv0
+                    da2 += np.float32(qp[r0 + 2, p, k]) * xv0
+                    da3 += np.float32(qp[r0 + 3, p, k]) * xv0
+                    da4 += np.float32(qp[r0 + 4, p, k]) * xv0
+                    da5 += np.float32(qp[r0 + 5, p, k]) * xv0
+                    da6 += np.float32(qp[r0 + 6, p, k]) * xv0
+                    da7 += np.float32(qp[r0 + 7, p, k]) * xv0
+                    db0 += np.float32(qp[r0, p, 16 + k]) * xv1
+                    db1 += np.float32(qp[r0 + 1, p, 16 + k]) * xv1
+                    db2 += np.float32(qp[r0 + 2, p, 16 + k]) * xv1
+                    db3 += np.float32(qp[r0 + 3, p, 16 + k]) * xv1
+                    db4 += np.float32(qp[r0 + 4, p, 16 + k]) * xv1
+                    db5 += np.float32(qp[r0 + 5, p, 16 + k]) * xv1
+                    db6 += np.float32(qp[r0 + 6, p, 16 + k]) * xv1
+                    db7 += np.float32(qp[r0 + 7, p, 16 + k]) * xv1
+                a0 += (da0 - sm0) * scale[r0, j0] + (db0 - sm1) * scale[r0, j1]
+                a1 += (da1 - sm0) * scale[r0 + 1, j0] + (db1 - sm1) * scale[r0 + 1, j1]
+                a2 += (da2 - sm0) * scale[r0 + 2, j0] + (db2 - sm1) * scale[r0 + 2, j1]
+                a3 += (da3 - sm0) * scale[r0 + 3, j0] + (db3 - sm1) * scale[r0 + 3, j1]
+                a4 += (da4 - sm0) * scale[r0 + 4, j0] + (db4 - sm1) * scale[r0 + 4, j1]
+                a5 += (da5 - sm0) * scale[r0 + 5, j0] + (db5 - sm1) * scale[r0 + 5, j1]
+                a6 += (da6 - sm0) * scale[r0 + 6, j0] + (db6 - sm1) * scale[r0 + 6, j1]
+                a7 += (da7 - sm0) * scale[r0 + 7, j0] + (db7 - sm1) * scale[r0 + 7, j1]
             out[r0] = a0
             out[r0 + 1] = a1
             out[r0 + 2] = a2
@@ -246,77 +267,90 @@ if _HAVE_NUMBA:
             out[r0 + 7] = a7
         for r in range(nb * 8, n):
             acc = np.float32(0.0)
-            for j in range(ng):
-                d = np.float32(0.0)
-                base = j * 16
+            for p in range(npair):
+                j0 = 2 * p
+                j1 = j0 + 1
+                da = np.float32(0.0)
+                db = np.float32(0.0)
+                base = p * 32
                 for k in range(16):
-                    d += np.float32(q[r, j, k]) * x[base + k]
-                acc += (d - sx32[j]) * scale[r, j]
+                    da += np.float32(qp[r, p, k]) * x[base + k]
+                    db += np.float32(qp[r, p, 16 + k]) * x[base + 16 + k]
+                acc += (da - sx32[j0]) * scale[r, j0]
+                acc += (db - sx32[j1]) * scale[r, j1]
             out[r] = acc
 
     @njit(cache=True, fastmath=True, parallel=True)
     def _q4k_matmul4_nb(q, scale, mins, x, sx, out):
-        """Four tokens against four output rows at once; out is (n_out, 4)."""
+        """Tiled prefill matmul (T multiple of 4): reuse a q block across all tokens.
+
+        out is (n_out, T). Each thread owns four output rows and keeps their
+        quantized block hot in cache while iterating over all token groups.
+        """
         n = q.shape[0]
         ng = q.shape[1]
+        T = x.shape[0]
         nb = n // 4
         for bi in prange(nb):
             r0 = bi * 4
-            a = np.zeros((4, 4), dtype=np.float32)
-            for j in range(ng):
-                d = np.zeros((4, 4), dtype=np.float32)
-                base = j * 32
-                for k in range(32):
-                    xv0 = x[0, base + k]
-                    xv1 = x[1, base + k]
-                    xv2 = x[2, base + k]
-                    xv3 = x[3, base + k]
-                    q0 = np.float32(q[r0, j, k])
-                    q1 = np.float32(q[r0 + 1, j, k])
-                    q2 = np.float32(q[r0 + 2, j, k])
-                    q3 = np.float32(q[r0 + 3, j, k])
-                    d[0, 0] += q0 * xv0
-                    d[0, 1] += q0 * xv1
-                    d[0, 2] += q0 * xv2
-                    d[0, 3] += q0 * xv3
-                    d[1, 0] += q1 * xv0
-                    d[1, 1] += q1 * xv1
-                    d[1, 2] += q1 * xv2
-                    d[1, 3] += q1 * xv3
-                    d[2, 0] += q2 * xv0
-                    d[2, 1] += q2 * xv1
-                    d[2, 2] += q2 * xv2
-                    d[2, 3] += q2 * xv3
-                    d[3, 0] += q3 * xv0
-                    d[3, 1] += q3 * xv1
-                    d[3, 2] += q3 * xv2
-                    d[3, 3] += q3 * xv3
-                sm0 = sx[0, j]
-                sm1 = sx[1, j]
-                sm2 = sx[2, j]
-                sm3 = sx[3, j]
-                for rr in range(4):
-                    sc = scale[r0 + rr, j]
-                    mn = mins[r0 + rr, j]
-                    a[rr, 0] += d[rr, 0] * sc - sm0 * mn
-                    a[rr, 1] += d[rr, 1] * sc - sm1 * mn
-                    a[rr, 2] += d[rr, 2] * sc - sm2 * mn
-                    a[rr, 3] += d[rr, 3] * sc - sm3 * mn
-            for tt in range(4):
-                out[r0, tt] = a[0, tt]
-                out[r0 + 1, tt] = a[1, tt]
-                out[r0 + 2, tt] = a[2, tt]
-                out[r0 + 3, tt] = a[3, tt]
-        for r in range(nb * 4, n):
-            for t in range(4):
-                acc = np.float32(0.0)
+            for t0 in range(0, T, 4):
+                a = np.zeros((4, 4), dtype=np.float32)
                 for j in range(ng):
-                    d = np.float32(0.0)
+                    d = np.zeros((4, 4), dtype=np.float32)
                     base = j * 32
                     for k in range(32):
-                        d += np.float32(q[r, j, k]) * x[t, base + k]
-                    acc += d * scale[r, j] - sx[t, j] * mins[r, j]
-                out[r, t] = acc
+                        xv0 = x[t0, base + k]
+                        xv1 = x[t0 + 1, base + k]
+                        xv2 = x[t0 + 2, base + k]
+                        xv3 = x[t0 + 3, base + k]
+                        q0 = np.float32(q[r0, j, k])
+                        q1 = np.float32(q[r0 + 1, j, k])
+                        q2 = np.float32(q[r0 + 2, j, k])
+                        q3 = np.float32(q[r0 + 3, j, k])
+                        d[0, 0] += q0 * xv0
+                        d[0, 1] += q0 * xv1
+                        d[0, 2] += q0 * xv2
+                        d[0, 3] += q0 * xv3
+                        d[1, 0] += q1 * xv0
+                        d[1, 1] += q1 * xv1
+                        d[1, 2] += q1 * xv2
+                        d[1, 3] += q1 * xv3
+                        d[2, 0] += q2 * xv0
+                        d[2, 1] += q2 * xv1
+                        d[2, 2] += q2 * xv2
+                        d[2, 3] += q2 * xv3
+                        d[3, 0] += q3 * xv0
+                        d[3, 1] += q3 * xv1
+                        d[3, 2] += q3 * xv2
+                        d[3, 3] += q3 * xv3
+                    sm0 = sx[t0, j]
+                    sm1 = sx[t0 + 1, j]
+                    sm2 = sx[t0 + 2, j]
+                    sm3 = sx[t0 + 3, j]
+                    for rr in range(4):
+                        sc = scale[r0 + rr, j]
+                        mn = mins[r0 + rr, j]
+                        a[rr, 0] += d[rr, 0] * sc - sm0 * mn
+                        a[rr, 1] += d[rr, 1] * sc - sm1 * mn
+                        a[rr, 2] += d[rr, 2] * sc - sm2 * mn
+                        a[rr, 3] += d[rr, 3] * sc - sm3 * mn
+                for tt in range(4):
+                    out[r0, t0 + tt] = a[0, tt]
+                    out[r0 + 1, t0 + tt] = a[1, tt]
+                    out[r0 + 2, t0 + tt] = a[2, tt]
+                    out[r0 + 3, t0 + tt] = a[3, tt]
+        for r in range(nb * 4, n):
+            for t0 in range(0, T, 4):
+                for tt in range(4):
+                    t = t0 + tt
+                    acc = np.float32(0.0)
+                    for j in range(ng):
+                        d = np.float32(0.0)
+                        base = j * 32
+                        for k in range(32):
+                            d += np.float32(q[r, j, k]) * x[t, base + k]
+                        acc += d * scale[r, j] - sx[t, j] * mins[r, j]
+                    out[r, t] = acc
 
     @njit(cache=True, fastmath=True, parallel=True)
     def _q4k_matmul_rows_nb(q, scale, mins, x, sx, out):
@@ -366,66 +400,70 @@ if _HAVE_NUMBA:
 
     @njit(cache=True, fastmath=True, parallel=True)
     def _q6k_matmul4_nb(q, scale, x, sx32, out):
-        """Four tokens against four output rows at once; out is (n_out, 4)."""
+        """Tiled prefill matmul (T multiple of 4); out is (n_out, T)."""
         n = q.shape[0]
         ng = q.shape[1]
+        T = x.shape[0]
         nb = n // 4
         for bi in prange(nb):
             r0 = bi * 4
-            a = np.zeros((4, 4), dtype=np.float32)
-            for j in range(ng):
-                d = np.zeros((4, 4), dtype=np.float32)
-                base = j * 16
-                for k in range(16):
-                    xv0 = x[0, base + k]
-                    xv1 = x[1, base + k]
-                    xv2 = x[2, base + k]
-                    xv3 = x[3, base + k]
-                    q0 = np.float32(q[r0, j, k])
-                    q1 = np.float32(q[r0 + 1, j, k])
-                    q2 = np.float32(q[r0 + 2, j, k])
-                    q3 = np.float32(q[r0 + 3, j, k])
-                    d[0, 0] += q0 * xv0
-                    d[0, 1] += q0 * xv1
-                    d[0, 2] += q0 * xv2
-                    d[0, 3] += q0 * xv3
-                    d[1, 0] += q1 * xv0
-                    d[1, 1] += q1 * xv1
-                    d[1, 2] += q1 * xv2
-                    d[1, 3] += q1 * xv3
-                    d[2, 0] += q2 * xv0
-                    d[2, 1] += q2 * xv1
-                    d[2, 2] += q2 * xv2
-                    d[2, 3] += q2 * xv3
-                    d[3, 0] += q3 * xv0
-                    d[3, 1] += q3 * xv1
-                    d[3, 2] += q3 * xv2
-                    d[3, 3] += q3 * xv3
-                sm0 = sx32[0, j]
-                sm1 = sx32[1, j]
-                sm2 = sx32[2, j]
-                sm3 = sx32[3, j]
-                for rr in range(4):
-                    sc = scale[r0 + rr, j]
-                    a[rr, 0] += (d[rr, 0] - sm0) * sc
-                    a[rr, 1] += (d[rr, 1] - sm1) * sc
-                    a[rr, 2] += (d[rr, 2] - sm2) * sc
-                    a[rr, 3] += (d[rr, 3] - sm3) * sc
-            for tt in range(4):
-                out[r0, tt] = a[0, tt]
-                out[r0 + 1, tt] = a[1, tt]
-                out[r0 + 2, tt] = a[2, tt]
-                out[r0 + 3, tt] = a[3, tt]
-        for r in range(nb * 4, n):
-            for t in range(4):
-                acc = np.float32(0.0)
+            for t0 in range(0, T, 4):
+                a = np.zeros((4, 4), dtype=np.float32)
                 for j in range(ng):
-                    d = np.float32(0.0)
+                    d = np.zeros((4, 4), dtype=np.float32)
                     base = j * 16
                     for k in range(16):
-                        d += np.float32(q[r, j, k]) * x[t, base + k]
-                    acc += (d - sx32[t, j]) * scale[r, j]
-                out[r, t] = acc
+                        xv0 = x[t0, base + k]
+                        xv1 = x[t0 + 1, base + k]
+                        xv2 = x[t0 + 2, base + k]
+                        xv3 = x[t0 + 3, base + k]
+                        q0 = np.float32(q[r0, j, k])
+                        q1 = np.float32(q[r0 + 1, j, k])
+                        q2 = np.float32(q[r0 + 2, j, k])
+                        q3 = np.float32(q[r0 + 3, j, k])
+                        d[0, 0] += q0 * xv0
+                        d[0, 1] += q0 * xv1
+                        d[0, 2] += q0 * xv2
+                        d[0, 3] += q0 * xv3
+                        d[1, 0] += q1 * xv0
+                        d[1, 1] += q1 * xv1
+                        d[1, 2] += q1 * xv2
+                        d[1, 3] += q1 * xv3
+                        d[2, 0] += q2 * xv0
+                        d[2, 1] += q2 * xv1
+                        d[2, 2] += q2 * xv2
+                        d[2, 3] += q2 * xv3
+                        d[3, 0] += q3 * xv0
+                        d[3, 1] += q3 * xv1
+                        d[3, 2] += q3 * xv2
+                        d[3, 3] += q3 * xv3
+                    sm0 = sx32[t0, j]
+                    sm1 = sx32[t0 + 1, j]
+                    sm2 = sx32[t0 + 2, j]
+                    sm3 = sx32[t0 + 3, j]
+                    for rr in range(4):
+                        sc = scale[r0 + rr, j]
+                        a[rr, 0] += (d[rr, 0] - sm0) * sc
+                        a[rr, 1] += (d[rr, 1] - sm1) * sc
+                        a[rr, 2] += (d[rr, 2] - sm2) * sc
+                        a[rr, 3] += (d[rr, 3] - sm3) * sc
+                for tt in range(4):
+                    out[r0, t0 + tt] = a[0, tt]
+                    out[r0 + 1, t0 + tt] = a[1, tt]
+                    out[r0 + 2, t0 + tt] = a[2, tt]
+                    out[r0 + 3, t0 + tt] = a[3, tt]
+        for r in range(nb * 4, n):
+            for t0 in range(0, T, 4):
+                for tt in range(4):
+                    t = t0 + tt
+                    acc = np.float32(0.0)
+                    for j in range(ng):
+                        d = np.float32(0.0)
+                        base = j * 16
+                        for k in range(16):
+                            d += np.float32(q[r, j, k]) * x[t, base + k]
+                        acc += (d - sx32[t, j]) * scale[r, j]
+                    out[r, t] = acc
 
     @njit(cache=True, fastmath=True, parallel=True)
     def _q6k_matmul_rows_nb(q, scale, x, sx32, out):
@@ -558,6 +596,8 @@ class QuantQ4K:
 
     def __init__(self, raw: np.ndarray, n_out: int, k_in: int):
         raw = np.asarray(raw)
+        if n_out <= 0 or k_in <= 0 or k_in % 256 != 0:
+            raise ValueError(f"Q4_K dimensions must be positive multiples of 256, got ({n_out}, {k_in})")
         nb = k_in // 256
         row_bytes = nb * 144
         if raw.ndim != 2 or raw.shape != (n_out, row_bytes):
@@ -687,13 +727,11 @@ class QuantQ4K:
             out = np.empty((t, self.n_out), dtype=_F32)
             full = (t // _PREFILL_BLOCK) * _PREFILL_BLOCK
             if full:
-                chunk = np.empty((self.n_out, _PREFILL_BLOCK), dtype=_F32)
-                for s in range(0, full, _PREFILL_BLOCK):
-                    _q4k_matmul4_nb(
-                        self.q, self.scale, self.mins,
-                        xc[s:s + _PREFILL_BLOCK], sx[s:s + _PREFILL_BLOCK], chunk,
-                    )
-                    out[s:s + _PREFILL_BLOCK] = chunk.T
+                batch = np.empty((self.n_out, full), dtype=_F32)
+                _q4k_matmul4_nb(
+                    self.q, self.scale, self.mins, xc[:full], sx[:full], batch,
+                )
+                out[:full] = batch.T
             rem = t - full
             if rem == 1:
                 vec = np.empty(self.n_out, dtype=_F32)
@@ -730,10 +768,12 @@ class QuantQ6K:
 
     def __init__(self, raw: np.ndarray, n_out: int, k_in: int):
         raw = np.asarray(raw)
+        if n_out <= 0 or k_in <= 0 or k_in % 256 != 0:
+            raise ValueError(f"Q6_K dimensions must be positive multiples of 256, got ({n_out}, {k_in})")
         nb = k_in // 256
         row_bytes = nb * 210
         if raw.ndim != 2 or raw.shape != (n_out, row_bytes):
-            raise ValueError(f"Q6_K raw shape {raw.shape} != {(n_out, row_bytes)}")
+            raise ValueError(f"Q6K raw shape {raw.shape} != {(n_out, row_bytes)}")
         self.n_out = n_out
         self.k_in = k_in
         self.ng = k_in // 16
@@ -830,10 +870,11 @@ class QuantQ6K:
     def matmul(self, x: np.ndarray) -> np.ndarray:
         if _HAVE_NUMBA:
             xc = np.ascontiguousarray(x, dtype=_F32)
+            q_pair = self.q.reshape(self.n_out, self.ng // 2, 32)
             if xc.ndim == 1:
                 sx32 = (xc.reshape(self.ng, 16).sum(axis=-1) * 32.0).astype(_F32)
                 out = np.empty(self.n_out, dtype=_F32)
-                _q6k_matvec8_nb(self.q, self.scale, xc, sx32, out)
+                _q6k_matvec8_nb(q_pair, self.scale, xc, sx32, out)
                 return out
             if xc.ndim != 2:
                 raise ValueError(f"expected 1D or 2D input, got shape {xc.shape}")
@@ -843,7 +884,7 @@ class QuantQ6K:
             if t == 1:
                 sx32 = (xc[0].reshape(self.ng, 16).sum(axis=-1) * 32.0).astype(_F32)
                 out = np.empty(self.n_out, dtype=_F32)
-                _q6k_matvec8_nb(self.q, self.scale, xc[0], sx32, out)
+                _q6k_matvec8_nb(q_pair, self.scale, xc[0], sx32, out)
                 return out[None, :]
             if t >= _PREFILL_DEQUANT_MIN_TOKENS:
                 w = np.empty((self.n_out, self.k_in), dtype=_F32)
@@ -854,17 +895,15 @@ class QuantQ6K:
             out = np.empty((t, self.n_out), dtype=_F32)
             full = (t // _PREFILL_BLOCK) * _PREFILL_BLOCK
             if full:
-                chunk = np.empty((self.n_out, _PREFILL_BLOCK), dtype=_F32)
-                for s in range(0, full, _PREFILL_BLOCK):
-                    _q6k_matmul4_nb(
-                        self.q, self.scale,
-                        xc[s:s + _PREFILL_BLOCK], sx32[s:s + _PREFILL_BLOCK], chunk,
-                    )
-                    out[s:s + _PREFILL_BLOCK] = chunk.T
+                batch = np.empty((self.n_out, full), dtype=_F32)
+                _q6k_matmul4_nb(
+                    self.q, self.scale, xc[:full], sx32[:full], batch,
+                )
+                out[:full] = batch.T
             rem = t - full
             if rem == 1:
                 vec = np.empty(self.n_out, dtype=_F32)
-                _q6k_matvec8_nb(self.q, self.scale, xc[full], sx32[full], vec)
+                _q6k_matvec8_nb(q_pair, self.scale, xc[full], sx32[full], vec)
                 out[full] = vec
             elif rem > 1:
                 tail = np.empty((self.n_out, rem), dtype=_F32)
@@ -955,9 +994,10 @@ def warmup_kernels() -> bool:
     _q4k_dequant_nb(q4, s4, s4, np.empty((8, 256), dtype=_F32))
     _q4k_gate_up_nb(q4, s4, s4, q4, s4, s4, x1, sx1, out1)
     q6 = np.zeros((8, 16, 16), dtype=np.uint8)
+    q6p = q6.reshape(8, 8, 32)
     s6 = np.ones((8, 16), dtype=_F32)
     sx6 = np.zeros(16, dtype=_F32)
-    _q6k_matvec8_nb(q6, s6, x1, sx6, out1)
+    _q6k_matvec8_nb(q6p, s6, x1, sx6, out1)
     sx64 = np.zeros((4, 16), dtype=_F32)
     out64 = np.empty((8, 4), dtype=_F32)
     _q6k_matmul4_nb(q6, s6, x4, sx64, out64)

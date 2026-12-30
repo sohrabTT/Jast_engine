@@ -12,6 +12,7 @@ from gguf.constants import GGUF_MAGIC, GGUF_VERSION, GGUFValueType, GGMLQuantiza
 from jast.gguf_fast import FastGGUFReader
 from jast.gguf_tokenizer import IncrementalDecoder
 from jast.ops import quant_matvec as qm
+from jast.ops.nn import rms_norm
 
 
 def _u32(v):
@@ -143,6 +144,16 @@ class _FakeTokenizer:
     def decode(self, ids, skip_special_tokens=False):
         data = b"".join(self.pieces[i] for i in ids)
         return data.decode("utf-8", errors="replace")
+
+
+def test_rms_norm_matches_numpy():
+    rng = np.random.default_rng(17)
+    x = (rng.standard_normal((3, 5, 32)) * 1.7).astype(np.float32)
+    w = rng.uniform(0.5, 1.5, size=(32,)).astype(np.float32)
+    eps = 1e-5
+    out = rms_norm(x, w, eps)
+    ref = x / np.sqrt(np.mean(x * x, axis=-1, keepdims=True) + eps) * w
+    np.testing.assert_allclose(out, ref, rtol=1e-5, atol=1e-5)
 
 
 def test_incremental_decoder_holds_partial_utf8():
