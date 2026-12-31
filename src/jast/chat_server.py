@@ -22,6 +22,23 @@ MAX_BODY_BYTES = 2 * 1024 * 1024
 CONTEXT_TOKEN_LIMIT = 1536
 
 
+def parse_chat_options(data: Dict[str, Any], agent_mode: bool = False) -> Dict[str, Any]:
+    options: Dict[str, Any] = {
+        key: data[key]
+        for key in ("max_tokens", "temperature", "top_k", "top_p")
+        if data.get(key) is not None
+    }
+    if agent_mode or data.get("agent"):
+        options["agent"] = True
+        if data.get("allow_write") is not None:
+            options["allow_write"] = bool(data.get("allow_write"))
+        if data.get("max_steps") is not None:
+            options["max_steps"] = int(data.get("max_steps"))
+        fmt = str(data.get("tool_format") or "xml").strip().lower()
+        options["tool_format"] = fmt if fmt in ("xml", "json") else "xml"
+    return options
+
+
 def _trim_messages(messages: List[Dict[str, str]], tokenizer: GGUFTokenizer, thinking: bool) -> Tuple[List[Dict[str, str]], List[int]]:
     def encode(msgs: List[Dict[str, str]]) -> List[int]:
         text = tokenizer.apply_chat_template(msgs, enable_thinking=thinking)
@@ -140,6 +157,8 @@ class ChatService:
         with self.gen_lock:
             self.cache = None
             self.cache_ids = []
+            if self.agent is not None:
+                self.agent.reset()
 
     def request_stop(self) -> None:
         self.stop_event.set()
@@ -430,13 +449,11 @@ class ChatHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": f"درخواست نامعتبر: {exc}"})
             return
 
-        options = {k: data.get(k) for k in ("max_tokens", "temperature", "top_k", "top_p") if data.get(k) is not None}
-        if agent_mode:
-            options["agent"] = True
-            if data.get("allow_write") is not None:
-                options["allow_write"] = bool(data.get("allow_write"))
-            if data.get("max_steps") is not None:
-                options["max_steps"] = int(data.get("max_steps"))
+        try:
+            options = parse_chat_options(data, agent_mode=agent_mode)
+        except (TypeError, ValueError) as exc:
+            self._send_json(400, {"error": f"گزینه‌های نامعتبر: {exc}"})
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-transform")

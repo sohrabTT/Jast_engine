@@ -79,15 +79,18 @@ The app stores logs, browser profile, and cache under `data/` (ignored by Git). 
 
 ### Local agent API
 
-`POST /api/agent/chat` accepts the same `messages` payload and runs a bounded deterministic agent loop around LFM3:
+In the chat window, **حالت ایجنت** is enabled by default: normal chat stays on the fast direct path, while file/math/time/note requests enter the bounded tool loop automatically. Tool steps, observations, and the route decision render inline in the assistant message. **اجازهٔ نوشتن فایل** is opt-in and enables `write_note`; both toggles persist locally.
 
-- Rule-based router keeps normal chat on the fast direct path and only enters the tool loop for file/math/time/note/agent intents.
-- Safe built-in tools: `calculator`, `get_time`, `read_file`, `search_files`, and opt-in `write_note` (requires `"allow_write": true`).
+`POST /api/agent/chat` accepts the same `messages` payload and runs a bounded deterministic agent loop around LFM3. `/api/chat` accepts `"agent": true` for the same behavior, and `tool_format` (`xml` default or `json`), `allow_write`, and `max_steps` options are honored by the HTTP layer:
+
+- Router keeps smalltalk on the fast direct path and sends actionable requests (including arbitrary apps and messages, not a fixed site or phrase list) to the general model-driven tool loop.
+- Safe built-in tools: `calculator`, `system_info` (time, disk, memory, cpu, os), `open_url` (any http/https URL or web search in Chrome/default browser), `desktop` (open any installed app via PATH/registry/Start Menu, focus/list windows, click buttons by text or x/y, type text, press keys, media controls, scroll, wait, generic `send_message`, and `sequence` for multi-step desktop actions), `read_file`, `search_files`, and opt-in `write_note` (requires `"allow_write": true`).
 - Files are restricted to the workspace directory (`data/workspace` or `C299_WORKSPACE`); path traversal is rejected.
-- The model emits one action at a time; the default format is LFM3's native XML tool call (`<tool_call><function=...><parameter=...>`), while the JSON `call/final/ask` format remains available via `"tool_format":"json"`. The loop has at most 4 steps, parser validation, one repair retry, and system-prefix KV-cache reuse.
-- `calculator` and `get_time` use deterministic fixed answer templates only when they are the sole routed tool (multi-step requests such as calculate-then-save-note continue the loop).
+- The model emits one action at a time; the default format is LFM3's native XML tool call (`<tool_call><function=...><parameter=...>`), while the JSON `call/final/ask` format remains available via `"tool_format":"json"`. The loop has at most 8 steps by default (capped at 12 via `max_steps`), parser validation, one repair retry, and system-prefix KV-cache reuse.
+- `calculator`, `system_info`, and `open_url` use deterministic fixed answer templates only when they are the sole routed tool (multi-step requests such as calculate-then-save-note continue the loop).
 - Agent decisions are greedy (`temperature=0`) so tool selection is deterministic and reproducible; final answers use the normal sampling settings.
-- SSE emits `route`, `tool_start`, `tool_result`, `text`, `error`, and final `done` events; `done.timings` breaks down prefix build, decision prefill/decode, final prefill/decode and tool time, alongside decision/final token counts.
+- Prefix KV caches are bounded (LRU, 8 profiles) and cleared on chat reset; stopping a request exits the loop cleanly without an error.
+- SSE emits `route`, `tool_start`, `tool_result`, `text`, `error`, and final `done` events; `done.timings` breaks down prefix build, decision prefill/decode, final prefill/decode and tool time, alongside decision/final token counts. The web UI consumes all of these events and shows a live tool trace.
 
 ```bash
 curl -N http://127.0.0.1:8765/api/agent/chat \
@@ -95,7 +98,7 @@ curl -N http://127.0.0.1:8765/api/agent/chat \
   -d '{"messages":[{"role":"user","content":"Calculate 17*23"}],"max_tokens":64}'
 ```
 
-Evaluation harness (60 Persian/English cases; offline router run is instant, model run supports `--format xml|json` and `--limit`):
+Evaluation harness (68 Persian/English cases; offline router run is instant, model run supports `--format xml|json` and `--limit`):
 
 ```bash
 python scripts/eval_agent.py --offline
@@ -189,7 +192,7 @@ The API smoke test expects a running C299 Chat server on the given port (default
 
 ## Status
 
-Implemented: LFM3 GGUF loading via fast reader, Q4_K/Q6_K direct kernel path with parallel unpack, optimized decode/prefill kernels, incremental streaming local chat, C299 Chat UI with PWA/mobile support, desktop launcher, and Numba acceleration.
+Implemented: LFM3 GGUF loading via fast reader, Q4_K/Q6_K direct kernel path with parallel unpack, optimized decode/prefill kernels, incremental streaming local chat, C299 Chat UI with PWA/mobile support, desktop launcher, Numba acceleration, and the deterministic local agent runtime integrated into both the API and chat UI (router, safe tools, inline tool trace, opt-in workspace writes, evaluation harness).
 
 Planned: native C++/AVX2/NEON kernels, speculative decoding, and broader GGUF architecture support.
 

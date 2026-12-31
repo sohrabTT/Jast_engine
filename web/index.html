@@ -276,6 +276,65 @@
   .hint #metaInfo { direction: ltr; }
   .hint .keys { display: none; }
 
+  /* Agent controls */
+  .agent-bar {
+    display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+    padding: 0 2px 8px;
+  }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 11px; border-radius: 99px;
+    border: 1px solid var(--border); background: transparent;
+    color: var(--muted); font-size: 11px; line-height: 1.5;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+  .chip:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text-soft); }
+  .chip:disabled { opacity: 0.4; cursor: default; }
+  .chip.on {
+    color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    background: var(--accent-soft);
+  }
+  .chip.write.on {
+    color: #d9a441; border-color: color-mix(in srgb, #d9a441 55%, var(--border));
+    background: color-mix(in srgb, #d9a441 10%, transparent);
+  }
+  .chip .chip-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.75; }
+
+  /* Agent trace */
+  .trace { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; direction: rtl; }
+  .route-chip {
+    align-self: flex-start; display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 9px; border-radius: 99px;
+    border: 1px solid var(--border); background: var(--panel);
+    color: var(--muted); font-size: 10.5px;
+  }
+  .route-chip.agent {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+    background: var(--accent-soft);
+  }
+  .toolstep {
+    display: flex; flex-direction: column; gap: 3px;
+    padding: 6px 10px; border-radius: 9px;
+    border: 1px solid var(--border); background: var(--panel);
+    font-size: 11px; direction: ltr; text-align: left;
+  }
+  .toolstep .row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .toolstep .t-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; background: var(--muted); }
+  .toolstep.run .t-dot { background: var(--accent); animation: pulse 1.1s ease-in-out infinite; }
+  .toolstep.ok .t-dot { background: var(--ok); }
+  .toolstep.err .t-dot { background: var(--danger); }
+  .toolstep .t-name { font-weight: 600; color: var(--text-soft); font-family: "Cascadia Code", Consolas, monospace; }
+  .toolstep .t-arg {
+    color: var(--muted); font-family: "Cascadia Code", Consolas, monospace;
+    font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .toolstep .t-preview {
+    color: var(--muted); font-family: "Cascadia Code", Consolas, monospace; font-size: 10.5px;
+    white-space: pre-wrap; word-break: break-word; max-height: 84px; overflow: auto;
+    border-top: 1px dashed var(--border); padding-top: 4px;
+  }
+
   /* Overlays */
   .overlay {
     position: fixed; inset: 0; z-index: 40;
@@ -356,10 +415,10 @@
       <h2>چطور می‌تونم کمکت کنم؟</h2>
       <p>مدل LFM3 1.7B به‌صورت محلی و خصوصی روی سیستم شما اجرا می‌شه؛ بدون اینترنت و بدون ارسال داده به بیرون.</p>
       <div class="suggestions" id="suggestions">
+        <button class="suggestion" data-prompt="۱۷ ضربدر ۲۳ را حساب کن.">۱۷ × ۲۳ را حساب کن</button>
+        <button class="suggestion" data-prompt="فایل notes/todo.md را بخوان و خلاصه‌اش را بگو.">فایل notes/todo.md را بخوان</button>
+        <button class="suggestion" data-prompt="ساعت چند است؟">ساعت چند است؟</button>
         <button class="suggestion" data-prompt="یک ایمیل رسمی و کوتاه برای درخواست مرخصی یک‌روزه بنویس.">یک ایمیل رسمی برای درخواست مرخصی بنویس</button>
-        <button class="suggestion" data-prompt="پایتخت فرانسه کجاست و چند جمعیت دارد؟ کوتاه جواب بده.">پایتخت فرانسه کجاست؟</button>
-        <button class="suggestion" data-prompt="یک تابع پایتون برای مرتب‌سازی لیست با حافظه کد بنویس.">یک تابع پایتون برای مرتب‌سازی لیست بنویس</button>
-        <button class="suggestion" data-prompt="یک شعر کوتاه و زیبا درباره باران بگو.">یک شعر کوتاه دربارهٔ باران بگو</button>
       </div>
     </section>
     <div class="messages" id="messages"></div>
@@ -370,6 +429,14 @@
       <textarea id="input" rows="1" placeholder="پیام خود را بنویسید…" disabled></textarea>
       <button class="send-btn" id="sendBtn" title="ارسال" aria-label="ارسال" disabled>
         <svg id="sendIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+      </button>
+    </div>
+    <div class="agent-bar">
+      <button class="chip on" id="agentToggle" type="button" aria-pressed="true" title="تشخیص خودکار نیاز به ابزار و اجرای حلقهٔ ایجنت">
+        <span class="chip-dot"></span>حالت ایجنت
+      </button>
+      <button class="chip write" id="writeToggle" type="button" aria-pressed="false" title="اجازهٔ ساخت و تغییر فایل در پوشهٔ workspace">
+        <span class="chip-dot"></span>اجازهٔ نوشتن فایل
       </button>
     </div>
     <div class="hint">
@@ -412,13 +479,25 @@
     loadingSub: $("loadingSub"), errorBox: $("errorBox"), closed: $("closedOverlay"),
     themeBtn: $("themeBtn"), themeIcon: $("themeIcon"), newChatBtn: $("newChatBtn"),
     closeBtn: $("closeBtn"), suggestions: $("suggestions"), loadingCloseBtn: $("loadingCloseBtn"),
-    closedCloseBtn: $("closedCloseBtn"),
+    closedCloseBtn: $("closedCloseBtn"), agentToggle: $("agentToggle"), writeToggle: $("writeToggle"),
   };
   const STORE_KEY = "c299.chat.v1";
   const THEME_KEY = "c299.theme.v1";
+  const AGENT_KEY = "c299.agent.v1";
+  const WRITE_KEY = "c299.agent.write.v1";
+  const TOOL_FA = {
+    calculator: "ماشین‌حساب",
+    system_info: "اطلاعات سیستم",
+    open_url: "بازکردن مرورگر",
+    desktop: "کنترل دسکتاپ",
+    read_file: "خواندن فایل",
+    search_files: "جستجوی فایل",
+    write_note: "نوشتن یادداشت",
+  };
   const state = {
     ready: false, streaming: false, messages: [], controller: null,
     loadingStart: Date.now(), statusTimer: null, phaseTimer: null, lastError: "", stage: "",
+    agent: true, agentWrite: false, agentAvailable: false,
   };
 
   const ICON_SEND = '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>';
@@ -452,7 +531,58 @@
   }
 
   function saveChat() {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(state.messages)); } catch (_) {}
+    try {
+      const plain = state.messages.map((m) => {
+        const item = { role: m.role, content: m.content || "" };
+        if (m.trace) item.trace = m.trace;
+        return item;
+      });
+      localStorage.setItem(STORE_KEY, JSON.stringify(plain));
+    } catch (_) {}
+  }
+
+  function formatArgs(args) {
+    if (!args || typeof args !== "object") return "";
+    return Object.keys(args).map((k) => k + "=" + String(args[k])).join(" ");
+  }
+
+  function renderTrace(msg) {
+    const trace = msg.trace;
+    if (!trace || !msg._bubble) return;
+    if (!trace.route && !(trace.steps && trace.steps.length)) {
+      if (msg._traceEl) msg._traceEl.innerHTML = "";
+      return;
+    }
+    let el = msg._traceEl;
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "trace";
+      msg._bubble.insertBefore(el, msg._el);
+      msg._traceEl = el;
+    }
+    const parts = [];
+    if (trace.route) {
+      const route = trace.route;
+      const isAgent = route.mode === "agent";
+      const label = isAgent
+        ? "ایجنت · " + (route.intent || "agent")
+        : "پاسخ مستقیم";
+      parts.push('<span class="route-chip' + (isAgent ? " agent" : "") + '">' + escapeHtml(label) + "</span>");
+    }
+    for (const step of (trace.steps || [])) {
+      const status = step.status || "ok";
+      const name = TOOL_FA[step.tool] ? TOOL_FA[step.tool] + " (" + step.tool + ")" : step.tool;
+      const arg = formatArgs(step.args);
+      parts.push(
+        '<div class="toolstep ' + escapeHtml(status) + '">' +
+        '<div class="row"><span class="t-dot"></span><span class="t-name">' + escapeHtml(name) + "</span>" +
+        (arg ? '<span class="t-arg">' + escapeHtml(arg) + "</span>" : "") +
+        "</div>" +
+        (step.preview ? '<div class="t-preview">' + escapeHtml(step.preview) + "</div>" : "") +
+        "</div>"
+      );
+    }
+    el.innerHTML = parts.join("");
   }
 
   function scrollToBottom(force = false) {
@@ -489,6 +619,7 @@
     if (!msg._el) return;
     const text = msg.content || "";
     msg._bubble.classList.toggle("streaming", !!streaming);
+    renderTrace(msg);
     if (!text && streaming) {
       msg._el.innerHTML = '<span class="thinking"><i></i><i></i><i></i></span>';
     } else {
@@ -521,7 +652,9 @@
       const raw = localStorage.getItem(STORE_KEY);
       const arr = raw ? JSON.parse(raw) : null;
       if (Array.isArray(arr)) {
-        state.messages = arr.filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string");
+        state.messages = arr
+          .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+          .map((m) => (m.trace ? { role: m.role, content: m.content, trace: m.trace } : { role: m.role, content: m.content }));
       }
     } catch (_) { state.messages = []; }
     els.messages.innerHTML = "";
@@ -549,6 +682,43 @@
     els.sendIcon.innerHTML = busy ? ICON_STOP : ICON_SEND;
     els.sendBtn.title = busy ? "توقف" : "ارسال";
     els.sendBtn.setAttribute("aria-label", busy ? "توقف" : "ارسال");
+    const agentOn = state.agent && state.agentAvailable;
+    els.agentToggle.classList.toggle("on", state.agent);
+    els.agentToggle.setAttribute("aria-pressed", state.agent ? "true" : "false");
+    els.agentToggle.disabled = !state.ready || !state.agentAvailable;
+    els.agentToggle.title = state.agentAvailable
+      ? "تشخیص خودکار نیاز به ابزار و اجرای حلقهٔ ایجنت"
+      : "ایجنت پس از آماده‌شدن مدل فعال می‌شود";
+    els.writeToggle.classList.toggle("on", state.agentWrite);
+    els.writeToggle.classList.toggle("hidden", !agentOn);
+    els.writeToggle.setAttribute("aria-pressed", state.agentWrite ? "true" : "false");
+    els.writeToggle.disabled = !state.ready || !agentOn;
+  }
+
+  function loadAgentPrefs() {
+    try {
+      const a = localStorage.getItem(AGENT_KEY);
+      if (a !== null) state.agent = a !== "0";
+      const w = localStorage.getItem(WRITE_KEY);
+      if (w !== null) state.agentWrite = w === "1";
+    } catch (_) {}
+  }
+
+  function toggleAgent() {
+    state.agent = !state.agent;
+    try { localStorage.setItem(AGENT_KEY, state.agent ? "1" : "0"); } catch (_) {}
+    updateComposer();
+    els.metaInfo.textContent = state.agent ? "حالت ایجنت فعال است" : "حالت ایجنت غیرفعال است";
+  }
+
+  function toggleWrite() {
+    if (!state.agent || !state.agentAvailable) return;
+    state.agentWrite = !state.agentWrite;
+    try { localStorage.setItem(WRITE_KEY, state.agentWrite ? "1" : "0"); } catch (_) {}
+    updateComposer();
+    els.metaInfo.textContent = state.agentWrite
+      ? "اجازهٔ نوشتن فایل فعال شد"
+      : "اجازهٔ نوشتن فایل غیرفعال شد";
   }
 
   function resizeInput() {
@@ -584,6 +754,7 @@
       const data = await res.json();
       if (data.ready) {
         state.ready = true;
+        state.agentAvailable = !!data.agent;
         clearInterval(state.statusTimer);
         state.statusTimer = null;
         els.loading.classList.add("hidden");
@@ -630,22 +801,30 @@
     scrollToBottom(true);
 
     const assistant = { role: "assistant", content: "" };
+    const useAgent = state.agent && state.agentAvailable;
+    if (useAgent) assistant.trace = { steps: [] };
     state.messages.push(assistant);
     addMessageEl(assistant);
     const payloadMessages = state.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.content }));
     state.streaming = true;
     state.controller = new AbortController();
-    setStatus("busy", "در حال پاسخ");
+    setStatus("busy", useAgent ? "در حال اجرای ایجنت" : "در حال پاسخ");
     updateComposer();
     scrollToBottom(true);
     updateBubble(assistant, true);
     const started = performance.now();
 
     try {
-      const res = await fetch("/api/chat", {
+      const payload = { messages: payloadMessages, temperature: 0.65, top_k: 40, top_p: 0.92, max_tokens: 512 };
+      if (useAgent) {
+        payload.allow_write = state.agentWrite;
+        payload.tool_format = "xml";
+        payload.max_steps = 8;
+      }
+      const res = await fetch(useAgent ? "/api/agent/chat" : "/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: payloadMessages, temperature: 0.65, top_k: 40, top_p: 0.92, max_tokens: 512 }),
+        body: JSON.stringify(payload),
         signal: state.controller.signal,
       });
       if (!res.ok || !res.body) {
@@ -670,15 +849,52 @@
             let ev;
             try { ev = JSON.parse(line.slice(5).trim()); } catch (_) { continue; }
             if (ev.error) throw new Error(ev.error);
+            if (ev.route) {
+              assistant.trace = assistant.trace || { steps: [] };
+              assistant.trace.route = ev.route;
+              scheduleBubble(assistant, true);
+            }
+            if (ev.tool_start) {
+              assistant.trace = assistant.trace || { steps: [] };
+              assistant.trace.steps = assistant.trace.steps || [];
+              assistant.trace.steps.push({
+                tool: ev.tool_start, args: ev.args || {}, step: ev.step, status: "run", preview: "",
+              });
+              scheduleBubble(assistant, true);
+            }
+            if (ev.tool_result) {
+              assistant.trace = assistant.trace || { steps: [] };
+              const steps = assistant.trace.steps || (assistant.trace.steps = []);
+              let target = null;
+              for (let i = steps.length - 1; i >= 0; i--) {
+                if (steps[i].tool === ev.tool_result && steps[i].status === "run") { target = steps[i]; break; }
+              }
+              if (!target) {
+                target = { tool: ev.tool_result, args: {}, step: ev.step, status: "run", preview: "" };
+                steps.push(target);
+              }
+              target.status = ev.ok ? "ok" : "err";
+              target.preview = ev.preview || "";
+              scheduleBubble(assistant, true);
+            }
             if (typeof ev.text === "string") {
               assistant.content = ev.text;
               scheduleBubble(assistant, true);
             }
             if (ev.done) {
               done = true;
+              if (assistant.trace) {
+                assistant.trace.steps = assistant.trace.steps || [];
+                assistant.trace.tools = ev.tools || [];
+                assistant.trace.stepsCount = ev.steps || 0;
+              }
               const secs = (performance.now() - started) / 1000;
-              const count = ev.tokens || 0;
-              if (count > 0) els.metaInfo.textContent = count + " توکن · " + (count / Math.max(secs, 0.001)).toFixed(1) + " tok/s";
+              const count = ev.tokens || ev.decision_tokens || 0;
+              const parts = [];
+              if (count > 0) parts.push(count + " توکن");
+              if (secs > 0 && count > 0) parts.push((count / Math.max(secs, 0.001)).toFixed(1) + " tok/s");
+              if (ev.tools && ev.tools.length) parts.push(ev.tools.length + " ابزار");
+              if (parts.length) els.metaInfo.textContent = parts.join(" · ");
             }
           }
         }
@@ -687,13 +903,21 @@
       if (err && err.name === "AbortError") {
         if (!assistant.content) assistant.content = "";
       } else {
-        const msg = (err && err.message) ? err.message : "خطای ناشناخته";
+        let msg = (err && err.message) ? err.message : "خطای ناشناخته";
+        if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+          msg = "ارتباط با سرور برقرار نشد. چند لحظه صبر کنید و صفحه را رفرش کنید.";
+        }
         if (!assistant.content) assistant.content = "خطا در دریافت پاسخ: " + msg;
         console.error(err);
       }
     } finally {
       state.streaming = false;
       state.controller = null;
+      if (assistant.trace && Array.isArray(assistant.trace.steps)) {
+        for (const step of assistant.trace.steps) {
+          if (step.status === "run") { step.status = "err"; step.preview = step.preview || "متوقف شد"; }
+        }
+      }
       if (!assistant.content) assistant.content = "پاسخی تولید نشد.";
       flushBubble(assistant, false);
       updateComposer();
@@ -752,6 +976,8 @@
     }
   });
   els.newChatBtn.addEventListener("click", newChat);
+  els.agentToggle.addEventListener("click", toggleAgent);
+  els.writeToggle.addEventListener("click", toggleWrite);
   els.themeBtn.addEventListener("click", () => {
     applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
   });
@@ -767,6 +993,7 @@
   let savedTheme = "dark";
   try { savedTheme = localStorage.getItem(THEME_KEY) || "dark"; } catch (_) {}
   applyTheme(savedTheme === "light" ? "light" : "dark");
+  loadAgentPrefs();
   restoreChat();
   updateComposer();
   startPolling();

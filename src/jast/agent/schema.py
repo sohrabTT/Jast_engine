@@ -73,7 +73,7 @@ class Action:
 
 @dataclass
 class AgentConfig:
-    max_steps: int = 4
+    max_steps: int = 8
     max_decision_tokens: int = 96
     max_final_tokens: int = 512
     decision_temperature: float = 0.0  # greedy: deterministic tool decisions

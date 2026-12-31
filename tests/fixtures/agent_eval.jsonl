@@ -28,12 +28,12 @@
 {"id":"calc_8","messages":[{"role":"user","content":"محاسبه ۹ * ۷"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"63"}
 {"id":"calc_9","messages":[{"role":"user","content":"What is 1000 - 237?"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"763"}
 {"id":"calc_10","messages":[{"role":"user","content":"calculate 3.5 * 4"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"14"}
-{"id":"time_fa_1","messages":[{"role":"user","content":"ساعت چند است؟"}],"expected_mode":"agent","expected_tools":["get_time"]}
-{"id":"time_fa_2","messages":[{"role":"user","content":"امروز چه روزی است؟"}],"expected_mode":"agent","expected_tools":["get_time"]}
-{"id":"time_fa_3","messages":[{"role":"user","content":"تاریخ امروز را بگو"}],"expected_mode":"agent","expected_tools":["get_time"]}
-{"id":"time_en_1","messages":[{"role":"user","content":"What time is it?"}],"expected_mode":"agent","expected_tools":["get_time"]}
-{"id":"time_en_2","messages":[{"role":"user","content":"What is today's date?"}],"expected_mode":"agent","expected_tools":["get_time"]}
-{"id":"time_en_3","messages":[{"role":"user","content":"Tell me the current date and time"}],"expected_mode":"agent","expected_tools":["get_time"]}
+{"id":"time_fa_1","messages":[{"role":"user","content":"ساعت چند است؟"}],"expected_mode":"agent","expected_tools":["system_info"]}
+{"id":"time_fa_2","messages":[{"role":"user","content":"امروز چه روزی است؟"}],"expected_mode":"agent","expected_tools":["system_info"]}
+{"id":"time_fa_3","messages":[{"role":"user","content":"تاریخ امروز را بگو"}],"expected_mode":"agent","expected_tools":["system_info"]}
+{"id":"time_en_1","messages":[{"role":"user","content":"What time is it?"}],"expected_mode":"agent","expected_tools":["system_info"]}
+{"id":"time_en_2","messages":[{"role":"user","content":"What is today's date?"}],"expected_mode":"agent","expected_tools":["system_info"]}
+{"id":"time_en_3","messages":[{"role":"user","content":"Tell me the current date and time"}],"expected_mode":"agent","expected_tools":["system_info"]}
 {"id":"file_fa_1","messages":[{"role":"user","content":"فایل notes/todo.md را بخوان"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_args":{"path":"notes/todo.md"},"expected_final_contains":"milk"}
 {"id":"file_fa_2","messages":[{"role":"user","content":"محتوای notes/report.md را نشان بده"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_args":{"path":"notes/report.md"},"expected_final_contains":"120"}
 {"id":"file_fa_3","messages":[{"role":"user","content":"فایل notes/report.md را خلاصه کن"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_final_contains":"120"}
@@ -58,3 +58,11 @@
 {"id":"agent_fa_3","messages":[{"role":"user","content":"چند مرحله‌ای عمل کن: 9+9 را حساب کن"}],"expected_mode":"agent","expected_tools":["calculator"]}
 {"id":"agent_en_1","messages":[{"role":"user","content":"Use the calculator tool to compute 12*12"}],"expected_mode":"agent","expected_tools":["calculator"]}
 {"id":"agent_en_2","messages":[{"role":"user","content":"Use the available tools to read notes/todo.md"}],"expected_mode":"agent","expected_tools":["read_file"]}
+{"id":"open_en_1","messages":[{"role":"user","content":"open google chrome and search for a youtube video"}],"expected_mode":"agent","expected_tools":["open_url"]}
+{"id":"open_en_2","messages":[{"role":"user","content":"open youtube.com"}],"expected_mode":"agent","expected_tools":["open_url"]}
+{"id":"open_fa_1","messages":[{"role":"user","content":"کروم را باز کن و در یوتیوب جستجو کن"}],"expected_mode":"agent","expected_tools":["open_url"]}
+{"id":"open_fa_2","messages":[{"role":"user","content":"یک ویدیو در یوتیوب جستجو کن"}],"expected_mode":"agent","expected_tools":["open_url"]}
+{"id":"desktop_en_1","messages":[{"role":"user","content":"open notepad"}],"expected_mode":"agent","expected_tools":["desktop"]}
+{"id":"desktop_en_2","messages":[{"role":"user","content":"click the Save button"}],"expected_mode":"agent","expected_tools":["desktop"]}
+{"id":"desktop_fa_1","messages":[{"role":"user","content":"نت پد را باز کن"}],"expected_mode":"agent","expected_tools":["desktop"]}
+{"id":"desktop_fa_2","messages":[{"role":"user","content":"ویدیو را پخش کن"}],"expected_mode":"agent","expected_tools":["desktop"]}

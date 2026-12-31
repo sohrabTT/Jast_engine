@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -12,10 +13,11 @@ from ..model_lfm3 import LFM3Cache
 from .parser import parse_action
 from .router import RouteDecision, Router
 from .schema import Action, ActionError, AgentConfig, ToolSpec
-from .tools import DEFAULT_TOOL_SPECS, ToolContext, run_tool
+from .tools import DEFAULT_TOOL_SPECS, ToolContext, derive_open_args, run_tool
 
 logger = logging.getLogger(__name__)
-_FAST_FINAL_TOOLS = {"calculator", "get_time"}
+_FAST_FINAL_TOOLS = {"calculator", "system_info", "open_url"}
+_PREFIX_CACHE_LIMIT = 8
 
 
 class AgentOrchestrator:
@@ -39,7 +41,10 @@ class AgentOrchestrator:
         self.workspace_root = Path(root) if root else (
             Path(__file__).resolve().parents[3] / "data" / "workspace"
         )
-        self._prefix_cache: Dict[Tuple[Tuple[str, ...], str, str], Tuple[List[int], LFM3Cache]] = {}
+        self._prefix_cache: "OrderedDict[Tuple[Tuple[str, ...], str, str], Tuple[List[int], LFM3Cache]]" = OrderedDict()
+
+    def reset(self) -> None:
+        self._prefix_cache.clear()
 
     def run(
         self,
@@ -57,7 +62,7 @@ class AgentOrchestrator:
         clean = self._clean_messages(messages)
         tool_names = [name for name in decision.tools if name in DEFAULT_TOOL_SPECS]
         if not tool_names:
-            tool_names = ["calculator", "get_time", "read_file", "search_files"]
+            tool_names = ["calculator", "system_info", "open_url", "desktop", "read_file", "search_files"]
         specs = {name: DEFAULT_TOOL_SPECS[name] for name in tool_names}
         system_prompt = self._system_prompt(tool_names, fmt)
         original_system = "\n".join(
@@ -79,7 +84,7 @@ class AgentOrchestrator:
             "tool_s": 0.0,
         }
         decision_tokens = 0
-        max_steps = max(1, min(int(options.get("max_steps", self.config.max_steps)), 6))
+        max_steps = max(1, min(int(options.get("max_steps", self.config.max_steps)), 12))
         allow_write = bool(options.get("allow_write", False))
         ctx = ToolContext(self.workspace_root, allow_write=allow_write)
         steps_done = 0
@@ -98,23 +103,43 @@ class AgentOrchestrator:
                     self._extra(timings, decision_tokens, 0),
                 )
                 return
-            try:
-                action, info = self._decide(base_messages + transcript, tool_names, specs, stop_event, fmt)
+            fast_browser_args = None
+            if step == 0 and "open_url" in tool_names:
+                fast_browser_args = derive_open_args(clean)
+            if fast_browser_args is not None:
+                action = Action(kind="call", tool="open_url", args=fast_browser_args)
+                info = {}
                 add_decision_stats(info)
-            except ActionError as first_error:
-                transcript.append(
-                    {
-                        "role": "user",
-                        "content": f"Your last output was invalid ({first_error}). Reply with one valid {fmt.upper()} action only.",
-                    }
-                )
+            else:
                 try:
                     action, info = self._decide(base_messages + transcript, tool_names, specs, stop_event, fmt)
                     add_decision_stats(info)
-                except ActionError as exc:
-                    logger.warning("agent decision failed: %s", exc)
-                    emit({"error": f"مدل نتوانست دستور معتبر ابزار بسازد: {exc}"})
-                    return
+                except ActionError as first_error:
+                    if stop_event is not None and stop_event.is_set():
+                        self._emit_done(
+                            emit, 0, time.perf_counter() - t0, 0.0, True, "agent", steps_done, tools_used,
+                            self._extra(timings, decision_tokens, 0),
+                        )
+                        return
+                    transcript.append(
+                        {
+                            "role": "user",
+                            "content": f"Your last output was invalid ({first_error}). Reply with one valid {fmt.upper()} action only.",
+                        }
+                    )
+                    try:
+                        action, info = self._decide(base_messages + transcript, tool_names, specs, stop_event, fmt)
+                        add_decision_stats(info)
+                    except ActionError as exc:
+                        if stop_event is not None and stop_event.is_set():
+                            self._emit_done(
+                                emit, 0, time.perf_counter() - t0, 0.0, True, "agent", steps_done, tools_used,
+                                self._extra(timings, decision_tokens, 0),
+                            )
+                            return
+                        logger.warning("agent decision failed: %s", exc)
+                        emit({"error": f"مدل نتوانست دستور معتبر ابزار بسازد: {exc}"})
+                        return
 
             steps_done = step + 1
             if action.kind == "ask":
@@ -143,6 +168,10 @@ class AgentOrchestrator:
                 return
 
             assert action.tool is not None
+            if action.tool == "open_url":
+                derived = fast_browser_args if step == 0 else derive_open_args(clean)
+                if derived is not None and ("url" in derived or not action.args.get("url")):
+                    action.args = derived
             emit({"tool_start": action.tool, "args": action.args, "step": steps_done})
             t_tool = time.perf_counter()
             result = run_tool(action.tool, action.args, ctx)
@@ -159,8 +188,11 @@ class AgentOrchestrator:
             observations.append((action.tool, observation))
             tools_used.append(action.tool)
 
-            if result.ok and action.tool in _FAST_FINAL_TOOLS and len(tool_names) == 1:
-                answer = self._fixed_tool_answer(action.tool, result.content, clean)
+            fast_single = action.tool in _FAST_FINAL_TOOLS or (
+                action.tool == "desktop" and self._single_desktop_request(clean)
+            )
+            if result.ok and fast_single and len(tool_names) == 1:
+                answer = self._fixed_tool_answer(action.tool, result.content, clean, action.args)
                 emit({"text": answer})
                 self._emit_done(
                     emit, 0, time.perf_counter() - t0, timings["decision_prefill_s"],
@@ -197,7 +229,12 @@ class AgentOrchestrator:
         }
 
     @staticmethod
-    def _fixed_tool_answer(tool: str, content: str, messages: Sequence[Dict[str, Any]]) -> str:
+    def _fixed_tool_answer(
+        tool: str,
+        content: str,
+        messages: Sequence[Dict[str, Any]],
+        args: Optional[Dict[str, Any]] = None,
+    ) -> str:
         persian = False
         for message in reversed(messages):
             if str(message.get("role", "")) == "user":
@@ -205,7 +242,27 @@ class AgentOrchestrator:
                 break
         if tool == "calculator":
             return ("نتیجه: " if persian else "Result: ") + content
-        return ("زمان فعلی: " if persian else "Current time: ") + content
+        if tool == "system_info":
+            query = " ".join(str(v) for v in (args or {}).values()).lower()
+            if re.search(r"(disk|drive|space|storage|درایو|دیسک|فضا|هارد|حجم|[a-z]:)", query):
+                return ("وضعیت دیسک: " if persian else "Disk status: ") + content
+            if re.search(r"(time|date|clock|ساعت|زمان|تاریخ|روز)", query):
+                return ("زمان فعلی: " if persian else "Current time: ") + content
+            return ("اطلاعات سیستم: " if persian else "System info: ") + content
+        if tool == "open_url":
+            text = content[7:] if content.startswith("opened ") else content
+            return ("باز شد: " if persian else "Opened: ") + text
+        if tool == "desktop":
+            return ("انجام شد: " if persian else "Done: ") + content
+        return content
+
+    @staticmethod
+    def _single_desktop_request(messages: Sequence[Dict[str, Any]]) -> bool:
+        for message in reversed(messages):
+            if str(message.get("role", "")) == "user":
+                text = str(message.get("content", "")).lower()
+                return not re.search(r"\b(?:and|then|after|also)\b|سپس|بعدش|\sو\s|[,;]", text)
+        return False
 
     def _clean_messages(self, messages: Sequence[Dict[str, Any]]) -> List[Dict[str, str]]:
         clean: List[Dict[str, str]] = []
@@ -223,17 +280,34 @@ class AgentOrchestrator:
 
     def _system_prompt(self, tool_names: Sequence[str], fmt: str) -> str:
         if fmt == "xml":
+            example_tool = tool_names[0]
+            example_args = {
+                "calculator": [("expression", "2+2")],
+                "system_info": [("query", "time")],
+                "open_url": [("url", "https://www.youtube.com/")],
+                "desktop": [("action", "open_app"), ("app", "notepad")],
+                "read_file": [("path", "notes/todo.md")],
+                "search_files": [("query", "milk")],
+                "write_note": [("path", "notes/todo.md")],
+            }.get(example_tool, [("param", "value")])
             lines = [
+                "You are a general computer-use agent. You can open ANY website or search and control ANY installed app.",
+                "Plan and act one tool call at a time; after each tool result, continue until the task is actually done.",
+                "For arbitrary apps: open_app with the exact app name, wait/list_windows/focus, then click/type/key.",
+                "For messages use desktop send_message(app,contact,text) or do the steps yourself: open app, focus window, search contact, type message, press enter.",
+                "If a message recipient is ambiguous or only a relationship word (e.g. my wife/boss), use action=ask for the exact contact name; never guess a recipient.",
+                "Never say you cannot open apps or use the desktop: call a tool. Ask only if truly blocked.",
                 "Use ONE XML tool call only when needed; otherwise answer normally.",
                 "<tool_call>",
-                "<function=tool_name>",
-                "<parameter=parameter_name>",
-                "value",
-                "</parameter>",
+                f"<function={example_tool}>",
+            ]
+            for param_name, param_value in example_args:
+                lines.extend([f"<parameter={param_name}>", param_value, "</parameter>"])
+            lines.extend([
                 "</function>",
                 "</tool_call>",
                 "Tools:",
-            ]
+            ])
             for name in tool_names:
                 spec = DEFAULT_TOOL_SPECS[name]
                 args = ", ".join(spec.parameters) or "no args"
@@ -241,7 +315,8 @@ class AgentOrchestrator:
             lines.append("Use exact names from this list. Never invent results.")
             return "\n".join(lines)
         lines = [
-            "You are a laptop agent. Reply ONLY ONE JSON action, no prose:",
+            "You are a general computer-use agent. You can open ANY website/search and control ANY installed app.",
+            "Reply ONLY ONE JSON action, no prose:",
             '{"action":"call","tool":"NAME","args":{...}}',
             '{"action":"final"}',
             '{"action":"ask","question":"..."}',
@@ -249,7 +324,13 @@ class AgentOrchestrator:
         ]
         for name in tool_names:
             lines.append(DEFAULT_TOOL_SPECS[name].compact_line())
-        lines.append("Never invent results. Use final when no more tools are needed.")
+        lines.extend([
+            "Plan and act one step at a time; observations show tool results; continue until done.",
+            "For arbitrary apps: desktop open_app(app=\"<name from user>\"), wait/list_windows/focus, then click/type/key.",
+            "For messages: desktop send_message(app=\"<app>\",contact=\"<person>\",text=\"<message>\") or search contact then type and enter.",
+            "If the recipient is ambiguous or only a relationship word (e.g. my wife/boss), ask for the exact contact name; never guess.",
+            "Never claim you cannot open apps or use the desktop; use tools. Never invent results. Use final when done.",
+        ])
         return "\n".join(lines)
 
     def _prefix_for(
@@ -258,6 +339,7 @@ class AgentOrchestrator:
         key = (tuple(sorted(tool_names)), system_prompt, fmt)
         cached = self._prefix_cache.get(key)
         if cached is not None:
+            self._prefix_cache.move_to_end(key)
             return cached[0], cached[1], 0.0
         text = self.tokenizer.apply_chat_template(
             [{"role": "system", "content": system_prompt}],
@@ -270,6 +352,8 @@ class AgentOrchestrator:
         self.model.forward(prefix_ids, cache=cache, last_token_only=True)
         build_s = time.perf_counter() - t_prefix
         self._prefix_cache[key] = (prefix_ids, cache)
+        while len(self._prefix_cache) > _PREFIX_CACHE_LIMIT:
+            self._prefix_cache.popitem(last=False)
         return prefix_ids, cache, build_s
 
     def _prompt_ids(self, messages: List[Dict[str, str]]) -> List[int]:
@@ -424,10 +508,15 @@ class AgentOrchestrator:
 
         prompt_ids = self._prompt_ids(final_messages)
         if len(prompt_ids) > self.config.context_token_limit:
-            keep = final_messages[-2:]
+            last_user = final_messages[-1]
+            trimmed_system = {"role": "system", "content": system_parts[0]}
             if observations:
-                keep = [final_messages[-1]]
+                tool, observation = observations[-1]
+                trimmed_system["content"] += f"\n\n[{tool}]\n{observation[:600]}"
+            keep = [trimmed_system, last_user]
             prompt_ids = self._prompt_ids(keep)
+            if len(prompt_ids) > self.config.context_token_limit:
+                prompt_ids = self._prompt_ids([last_user])
             logger.info("agent final prompt trimmed to %d tokens", len(prompt_ids))
 
         cache = LFM3Cache()

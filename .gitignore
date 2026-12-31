@@ -91,6 +91,7 @@ benchmarks/
 *.swp
 
 data/
+runtime/
 wheels/
 llama_cpp_ref/
 cache/

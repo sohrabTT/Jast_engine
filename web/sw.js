@@ -1,4 +1,4 @@
-const CACHE = "c299-shell-v2";
+const CACHE = "c299-shell-v9";
 const SHELL = ["/", "/index.html", "/icon.png", "/icon-192.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

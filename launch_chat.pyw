@@ -21,9 +21,52 @@ APP_DIR = ROOT / "data"
 LOG_DIR = APP_DIR / "logs"
 PROFILE_DIR = APP_DIR / "browser-profile"
 LOG_FILE = LOG_DIR / "app.log"
+RUNTIME_PYTHONW = ROOT / "runtime" / "python" / "pythonw.exe"
 BASE_PORT = 8765
 PORT_TRIES = 24
 SERVER_PATH = "/api/status"
+
+
+def _configure_storage() -> None:
+    storage = {
+        "TEMP": APP_DIR / "temp",
+        "TMP": APP_DIR / "temp",
+        "TMPDIR": APP_DIR / "temp",
+        "NUMBA_CACHE_DIR": APP_DIR / "numba-cache",
+        "XDG_CACHE_HOME": APP_DIR / "cache",
+        "PIP_CACHE_DIR": APP_DIR / "pip-cache",
+        "HF_HOME": APP_DIR / "hf-cache",
+        "MPLCONFIGDIR": APP_DIR / "mpl-cache",
+    }
+    for key, path in storage.items():
+        path.mkdir(parents=True, exist_ok=True)
+        os.environ[key] = str(path)
+
+
+def _maybe_reexec_on_d_runtime() -> None:
+    if os.name != "nt" or os.environ.get("C299_REEXEC") == "1":
+        return
+    bundled = RUNTIME_PYTHONW
+    if not bundled.is_file():
+        return
+    try:
+        current = Path(sys.executable).resolve()
+        target = bundled.resolve()
+    except OSError:
+        return
+    if current == target:
+        return
+    env = os.environ.copy()
+    env["C299_REEXEC"] = "1"
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen(
+        [str(target), "-s", str(Path(__file__).resolve()), *sys.argv[1:]],
+        cwd=str(ROOT),
+        env=env,
+        close_fds=True,
+        creationflags=flags,
+    )
+    raise SystemExit(0)
 
 
 def _redirect_streams() -> None:
@@ -151,6 +194,8 @@ def _wait_until_live(port: int, timeout: float = 12.0, host: str = "127.0.0.1") 
 
 
 def main() -> int:
+    _maybe_reexec_on_d_runtime()
+    _configure_storage()
     parser = argparse.ArgumentParser(description="C299 Chat launcher")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--port", type=int, default=None)

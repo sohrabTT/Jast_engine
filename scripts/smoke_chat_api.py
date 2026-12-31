@@ -35,10 +35,13 @@ def wait_ready(timeout: float = 120.0) -> None:
     raise SystemExit("timeout waiting for ready")
 
 
-def stream(messages, max_tokens=24):
-    body = json.dumps({"messages": messages, "max_tokens": max_tokens}).encode("utf-8")
-    req = urllib.request.Request(BASE + "/api/chat", data=body, headers={"Content-Type": "application/json"}, method="POST")
-    text, done, errors = "", None, []
+def stream(messages, max_tokens=24, endpoint="/api/chat", extra=None):
+    payload = {"messages": messages, "max_tokens": max_tokens}
+    if extra:
+        payload.update(extra)
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(BASE + endpoint, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    text, done, errors, events = "", None, [], []
     t0 = time.time()
     with urllib.request.urlopen(req, timeout=180) as r:
         for raw in r:
@@ -46,20 +49,21 @@ def stream(messages, max_tokens=24):
             if not line.startswith("data:"):
                 continue
             ev = json.loads(line[5:].strip())
+            events.append(ev)
             if "error" in ev:
                 errors.append(ev["error"])
             if "text" in ev:
                 text = ev["text"]
             if ev.get("done"):
                 done = ev
-    return text, done, errors, time.time() - t0
+    return text, done, errors, time.time() - t0, events
 
 
 def main() -> None:
     wait_ready()
-    text, done, errors, elapsed = stream([{"role": "user", "content": "What is 2+2? Reply with one short sentence."}], 16)
+    text, done, errors, elapsed, _ = stream([{"role": "user", "content": "What is 2+2? Reply with one short sentence."}], 16)
     print("turn1:", repr(text), "done:", done, "errors:", errors, "wall:", round(elapsed, 2), flush=True)
-    text2, done2, errors2, elapsed2 = stream(
+    text2, done2, errors2, elapsed2, _ = stream(
         [
             {"role": "user", "content": "What is 2+2? Reply with one short sentence."},
             {"role": "assistant", "content": text},
@@ -68,6 +72,18 @@ def main() -> None:
         24,
     )
     print("turn2:", repr(text2), "done:", done2, "errors:", errors2, "wall:", round(elapsed2, 2), flush=True)
+    agent_text, agent_done, agent_errors, agent_elapsed, events = stream(
+        [{"role": "user", "content": "Calculate 17*23"}],
+        16,
+        endpoint="/api/agent/chat",
+        extra={"tool_format": "xml", "max_steps": 4},
+    )
+    route = next((e.get("route") for e in events if e.get("route")), None)
+    tools = [e.get("tool_start") for e in events if e.get("tool_start")]
+    print(
+        "agent:", repr(agent_text), "route:", route, "tools:", tools,
+        "done:", agent_done, "errors:", agent_errors, "wall:", round(agent_elapsed, 2), flush=True,
+    )
 
 
 if __name__ == "__main__":

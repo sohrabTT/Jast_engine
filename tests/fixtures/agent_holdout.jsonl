@@ -8,8 +8,8 @@
 {"id":"h_chat_8","messages":[{"role":"user","content":"What is the capital of Italy?"}],"expected_mode":"direct","expected_tools":[]}
 {"id":"h_calc_1","messages":[{"role":"user","content":"۲۳ ضربدر ۴ را محاسبه کن"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"92"}
 {"id":"h_calc_2","messages":[{"role":"user","content":"please compute 88 / 4"}],"expected_mode":"agent","expected_tools":["calculator"],"expected_final_contains":"22"}
-{"id":"h_time_1","messages":[{"role":"user","content":"الان ساعت چنده؟"}],"expected_mode":"agent","expected_tools":["get_time"]}
-{"id":"h_time_2","messages":[{"role":"user","content":"What day is today?"}],"expected_mode":"agent","expected_tools":["get_time"]}
+{"id":"h_time_1","messages":[{"role":"user","content":"الان ساعت چنده؟"}],"expected_mode":"agent","expected_tools":["system_info"]}
+{"id":"h_time_2","messages":[{"role":"user","content":"What day is today?"}],"expected_mode":"agent","expected_tools":["system_info"]}
 {"id":"h_file_1","messages":[{"role":"user","content":"لطفاً محتوای فایل notes/todo.md را بخوان"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_args":{"path":"notes/todo.md"},"expected_final_contains":"milk"}
 {"id":"h_file_2","messages":[{"role":"user","content":"Can you open notes/report.md?"}],"expected_mode":"agent","expected_tools":["read_file"],"expected_final_contains":"120"}
 {"id":"h_search_1","messages":[{"role":"user","content":"کلمه milk را در فایل‌های ورک‌اسپیس پیدا کن"}],"expected_mode":"agent","expected_tools":["search_files"],"expected_final_contains":"todo.md"}
